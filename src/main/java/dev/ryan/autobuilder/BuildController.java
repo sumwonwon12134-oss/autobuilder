@@ -20,7 +20,7 @@ import java.util.*;
 
 /** Runs the whole job: buy -> build (Baritone clears + places) -> buy more if it runs out -> redstone fixups. */
 public class BuildController {
-    public enum Phase { IDLE, PREP_BUY, BUY, BUILD, CLEAN, FIXUP, ENTITIES, SEAL_BUY, SEAL, SELL }
+    public enum Phase { IDLE, PREP_BUY, BUY, BUILD, WATER, CLEAN, FIXUP, ENTITIES, SEAL_BUY, SEAL, SELL }
 
     private final MinecraftClient mc = MinecraftClient.getInstance();
     private final Config cfg;
@@ -48,13 +48,27 @@ public class BuildController {
     private float progress;
     public float fixProgress() { return data == null || data.fixups.isEmpty() ? 1 : fixIndex / (float) data.fixups.size(); }
 
-    /** 0..1 share of schematic blocks placed (updated every 2 s while running). */
+    private int scanIdx, scanDone, scanTotal;
+
+    /** 0..1 share of schematic blocks placed. Scans a slice per frame so big builds don't stutter. */
     public float progress() {
         if (data == null || origin == null || mc.world == null) return 0;
-        if (progressTimer-- <= 0) {
-            progressTimer = 40;
-            int[] p = data.progress(mc.world, origin);
-            progress = p[1] == 0 ? 1 : p[0] / (float) p[1];
+        var sc = data.schematic;
+        int vol = sc.widthX() * sc.heightY() * sc.lengthZ();
+        BlockPos.Mutable p = new BlockPos.Mutable();
+        for (int n = 0; n < 4000; n++) {
+            if (scanIdx >= vol) {
+                progress = scanTotal == 0 ? 1 : scanDone / (float) scanTotal;
+                scanIdx = 0; scanDone = 0; scanTotal = 0;
+                break;
+            }
+            int x = scanIdx % sc.widthX(), z = (scanIdx / sc.widthX()) % sc.lengthZ(), y = scanIdx / (sc.widthX() * sc.lengthZ());
+            scanIdx++;
+            BlockState want = sc.getDirect(x, y, z);
+            if (want == null || want.isAir()) continue;
+            scanTotal++;
+            p.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
+            if (mc.world.getBlockState(p).getBlock() == want.getBlock()) scanDone++;
         }
         return progress;
     }
@@ -65,6 +79,7 @@ public class BuildController {
             case BUY -> buyOnlyMode ? "Buying: " + buyer.status() : "Buying from /ah: " + buyer.status();
             case BUILD -> "Building";
             case FIXUP -> "Setting redstone/crafters " + fixIndex + "/" + data.fixups.size();
+            case WATER -> waterBuying ? "Buying water buckets: " + buyer.status() : "Placing water " + waterIndex + "/" + data.waters.size();
             case CLEAN -> "Emptying hoppers/crafters " + cleanIndex + "/" + data.containers.size();
             case ENTITIES -> "Placing entities " + entIndex + "/" + data.entities.size();
             case SEAL_BUY -> "Buying blocks to seal tunnel: " + buyer.status();
@@ -179,7 +194,7 @@ public class BuildController {
     // ---------- tick ----------
 
     public void tick() {
-        if (finder.isActive() || phase == Phase.BUY || phase == Phase.BUILD || phase == Phase.CLEAN || phase == Phase.FIXUP || phase == Phase.ENTITIES) tunnel.tick();
+        if (finder.isActive() || phase == Phase.BUY || phase == Phase.BUILD || phase == Phase.WATER || phase == Phase.CLEAN || phase == Phase.FIXUP || phase == Phase.ENTITIES) tunnel.tick();
         if (finder.isActive()) { finder.tick(); return; }
         if (phase == Phase.IDLE || mc.player == null || mc.world == null) return;
         if (wait > 0) { wait--; return; }
@@ -191,9 +206,9 @@ public class BuildController {
                 if (buyOnlyMode) { AutoBuilderMod.msg("§aDone buying. Spent $" + AuctionBuyer.fmt(buyer.spent)); phase = Phase.IDLE; buyOnlyMode = false; return; }
                 if (buyer.outOfSpace) AutoBuilderMod.msg("§eInventory full — building with what I have, will buy more after.");
                 phase = Phase.BUILD; wait = 10;
-                if (!buildStarted) { builder().build(data.name, data.schematic, origin); buildStarted = true; }
+                if (!buildStarted) { builder().build(data.name, data.withoutWater(), origin); buildStarted = true; }
                 else if (builder().isPaused()) builder().resume();
-                else if (!builder().isActive()) builder().build(data.name, data.schematic, origin);
+                else if (!builder().isActive()) builder().build(data.name, data.withoutWater(), origin);
             }
             case BUILD -> {
                 IBuilderProcess b = builder();
@@ -208,10 +223,11 @@ public class BuildController {
                     }
                     startBuying();
                 } else if (!b.isActive()) {
-                    AutoBuilderMod.msg("§aBlocks placed. Emptying hoppers/crafters, then setting redstone...");
-                    phase = Phase.CLEAN; cleanIndex = 0; cleanTicks = -1; walking = false;
+                    AutoBuilderMod.msg("§aBlocks placed." + (data.waters.isEmpty() ? "" : " Placing water bottom-up..."));
+                    phase = Phase.WATER; waterIndex = 0; waterTries = 0; walking = false;
                 } else wait = 20;
             }
+            case WATER -> tickWater();
             case CLEAN -> tickClean();
             case FIXUP -> tickFixup();
             case ENTITIES -> tickEntities();
@@ -307,7 +323,12 @@ public class BuildController {
     /** Missing blocks minus what's already in inventory. */
     private Map<Item, Integer> toBuy() {
         Map<Item, Integer> out = new LinkedHashMap<>();
-        data.remaining(mc.world, origin).forEach((it, n) -> {
+        // Layer by layer: only buy what the lowest unfinished layer needs (whole build for "Buy only").
+        int layer = buyOnlyMode ? -1 : data.lowestIncompleteLayer(mc.world, origin);
+        Map<Item, Integer> rem = layer >= 0 ? data.remaining(mc.world, origin, layer)
+                : buyOnlyMode ? data.remaining(mc.world, origin) : data.remaining(mc.world, origin); // -1: only entities left
+        if (layer >= 0 && !rem.isEmpty()) AutoBuilderMod.msg("§7Layer " + (layer + 1) + "/" + data.schematic.heightY() + ": buying its blocks.");
+        rem.forEach((it, n) -> {
             int short_ = n - mc.player.getInventory().count(it);
             if (short_ > 0) out.put(it, short_);
         });
@@ -404,12 +425,9 @@ public class BuildController {
         }
         if (walking) { baritone().getPathingBehavior().cancelEverything(); walking = false; }
 
-        mc.player.setSneaking(false);
-        mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND,
-                new BlockHitResult(Vec3d.ofCenter(pos), Direction.UP, pos, false));
-        mc.player.swingHand(Hand.MAIN_HAND);
+        if (!clickBlock(new BlockHitResult(Vec3d.ofCenter(pos), Direction.UP, pos, false))) return;
         fixClicksLeft--;
-        wait = 4;
+        wait = 3 + rng.nextInt(4);
     }
 
     private boolean walkTo(BlockPos pos) {
@@ -444,11 +462,105 @@ public class BuildController {
         if (want.isEmpty()) { nextFix(); return; }            // new crafters start with every slot on
         if (!walkTo(pos)) return;
         if (fixClicksLeft < 0) {                               // open it once
-            mc.player.setSneaking(false);
-            mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND,
-                    new BlockHitResult(Vec3d.ofCenter(pos), Direction.UP, pos, false));
+            if (!clickBlock(new BlockHitResult(Vec3d.ofCenter(pos), Direction.UP, pos, false))) return;
             fixClicksLeft = 40;                                // ticks to wait for the menu
         } else if (--fixClicksLeft <= 0) { AutoBuilderMod.msg("§eCrafter at " + pos.toShortString() + " didn't open"); nextFix(); }
+    }
+
+    // ---------- natural aiming for our own clicks ----------
+    private final java.util.Random rng = new java.util.Random();
+
+    /** Turns the head toward the point a bit each tick (ease-out + small wobble). True once aimed. */
+    private boolean lookAt(Vec3d target) {
+        Vec3d v = target.subtract(mc.player.getEyePos());
+        double horiz = Math.sqrt(v.x * v.x + v.z * v.z);
+        float wantYaw = (float) (Math.toDegrees(Math.atan2(v.z, v.x)) - 90);
+        float wantPitch = (float) -Math.toDegrees(Math.atan2(v.y, horiz));
+        float dy = net.minecraft.util.math.MathHelper.wrapDegrees(wantYaw - mc.player.getYaw());
+        float dp = wantPitch - mc.player.getPitch();
+        if (Math.abs(dy) < 4 && Math.abs(dp) < 4) {
+            mc.player.setYaw(mc.player.getYaw() + dy);
+            mc.player.setPitch(wantPitch);
+            return true;
+        }
+        float step = 0.35f + rng.nextFloat() * 0.2f;           // move 35-55% of the way each tick
+        float maxTurn = 35f;
+        mc.player.setYaw(mc.player.getYaw() + Math.max(-maxTurn, Math.min(maxTurn, dy * step)) + (rng.nextFloat() - 0.5f) * 0.6f);
+        mc.player.setPitch(net.minecraft.util.math.MathHelper.clamp(mc.player.getPitch()
+                + Math.max(-maxTurn, Math.min(maxTurn, dp * step)) + (rng.nextFloat() - 0.5f) * 0.4f, -90, 90));
+        return false;
+    }
+
+    /** Right-clicks a block after looking at it. Returns false while still turning. */
+    private boolean clickBlock(BlockHitResult hit) {
+        if (!lookAt(hit.getPos())) return false;
+        mc.player.setSneaking(false);
+        mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND, hit);
+        mc.player.swingHand(Hand.MAIN_HAND);
+        return true;
+    }
+
+    // ---------- water (after all layers, bottom first) ----------
+    private int waterIndex, waterTries;
+    private boolean waterBuying;
+
+    private boolean waterDone(BlockPos pos) {
+        BlockState st = mc.world.getBlockState(pos);
+        if (st.contains(Properties.WATERLOGGED)) return st.get(Properties.WATERLOGGED);
+        return st.getFluidState().isOf(net.minecraft.fluid.Fluids.WATER) && st.getFluidState().isStill();
+    }
+
+    private void tickWater() {
+        if (waterBuying) {
+            buyer.tick();
+            if (!buyer.isDone()) return;
+            waterBuying = false;
+            if (mc.player.getInventory().count(Items.WATER_BUCKET) == 0) {
+                AutoBuilderMod.msg("§cCouldn't get water buckets, skipping water.");
+                waterIndex = data.waters.size();
+            }
+            return;
+        }
+        if (waterIndex >= data.waters.size()) {
+            phase = Phase.CLEAN; cleanIndex = 0; cleanTicks = -1; walking = false;
+            return;
+        }
+        BlockPos pos = origin.add(data.waters.get(waterIndex));
+        if (waterDone(pos) || waterTries > 4) {
+            if (waterTries > 4) AutoBuilderMod.msg("§eCouldn't place water at " + pos.toShortString());
+            waterIndex++; waterTries = 0; walking = false; return;
+        }
+        if (mc.player.getInventory().count(Items.WATER_BUCKET) == 0) {
+            int left = 0;
+            for (int i = waterIndex; i < data.waters.size(); i++) if (!waterDone(origin.add(data.waters.get(i)))) left++;
+            int space = 0;
+            for (int i = 0; i < 36; i++) if (mc.player.getInventory().getStack(i).isEmpty()) space++;
+            space += mc.player.getInventory().count(Items.BUCKET); // empty buckets get swapped for full ones
+            int n = Math.max(1, Math.min(left, Math.max(1, space)));
+            buyer.start(Map.of(Items.WATER_BUCKET, n));
+            waterBuying = true;
+            return;
+        }
+        if (!walkTo(pos)) return;
+        if (!holdItem(Items.WATER_BUCKET)) return;
+
+        // Aim: waterlogged block -> at the block itself; empty spot -> at the face of a solid neighbour.
+        Vec3d aim = null;
+        BlockState here = mc.world.getBlockState(pos);
+        if (here.contains(Properties.WATERLOGGED)) aim = Vec3d.ofCenter(pos);
+        else for (Direction d : new Direction[]{Direction.DOWN, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.UP}) {
+            BlockPos n = pos.offset(d);
+            BlockState ns = mc.world.getBlockState(n);
+            if (ns.isAir() || !ns.getFluidState().isEmpty() || ns.contains(Properties.WATERLOGGED)) continue;
+            aim = Vec3d.ofCenter(n).add(Vec3d.of(d.getOpposite().getVector()).multiply(0.5));
+            break;
+        }
+        if (aim == null) { waterTries = 99; return; }
+        if (!lookAt(aim)) return;
+        mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
+        mc.player.swingHand(Hand.MAIN_HAND);
+        waterTries++;
+        wait = 8 + rng.nextInt(6);
     }
 
     // ---------- empty hoppers & crafters ----------
@@ -484,9 +596,7 @@ public class BuildController {
         }
         if (!walkTo(pos)) return;
         if (cleanTicks < 0) {
-            mc.player.setSneaking(false);
-            mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND,
-                    new BlockHitResult(Vec3d.ofCenter(pos), Direction.UP, pos, false));
+            if (!clickBlock(new BlockHitResult(Vec3d.ofCenter(pos), Direction.UP, pos, false))) return;
             cleanTicks = 40;
         } else if (--cleanTicks <= 0) { AutoBuilderMod.msg("§eCouldn't open " + pos.toShortString()); nextClean(); }
     }
@@ -531,24 +641,12 @@ public class BuildController {
             if (mc.world.getBlockState(BlockPos.ofFloored(at)).isAir()) below = BlockPos.ofFloored(at).down();
             hit = new BlockHitResult(new Vec3d(at.x, below.getY() + 1, at.z), Direction.UP, below, false);
         }
-        mc.player.setSneaking(false);
-        mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND, hit);
-        mc.player.swingHand(Hand.MAIN_HAND);
+        if (!clickBlock(hit)) return;
         entTries++;
-        wait = 10;
+        wait = 8 + rng.nextInt(6);
     }
 
-    /** Puts the item in the main hand (swaps it into the current hotbar slot if needed). */
-    private boolean holdItem(Item item) {
-        var inv = mc.player.getInventory();
-        for (int i = 0; i < 9; i++) if (inv.getStack(i).isOf(item)) { inv.selectedSlot = i; return true; }
-        for (int i = 9; i < 36; i++) if (inv.getStack(i).isOf(item)) {
-            var h = mc.player.playerScreenHandler;
-            mc.interactionManager.clickSlot(h.syncId, i, inv.selectedSlot, net.minecraft.screen.slot.SlotActionType.SWAP, mc.player);
-            return true;
-        }
-        return false;
-    }
+    private boolean holdItem(Item item) { return Inv.hold(item); }
 
     private void nextFix() { fixIndex++; fixClicksLeft = -1; walking = false; }
 
@@ -575,7 +673,7 @@ public class BuildController {
         // Properties set by clicking or by neighbours; my fixup pass handles the clicked ones.
         set(s, "buildignoreproperties", new ArrayList<>(List.of(
                 "delay", "mode", "note", "powered", "power", "lit", "triggered", "locked",
-                "north", "south", "east", "west", "up", "down", "instrument")));
+                "north", "south", "east", "west", "up", "down", "instrument", "waterlogged", "level")));
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})

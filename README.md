@@ -46,6 +46,8 @@ Put schematics (.litematic / .schem / .schematic) in `.minecraft/schematics/` (i
 | (auto) | Hidden builds: /sethome base, then puts back every block dug for the tunnel |
 | (auto) | Buys golden carrots when under 16; repairs tools under 20% (XP bottles if Mending, else buys a new one) |
 | (auto) | Buys 64 glass as temporary blocks (breaks by hand, drops nothing) and removes any it left behind; empties every hopper and crafter after building; sells leftover bought blocks + dug-up stone/dirt with /sell when done |
+| (auto) | Buys per layer (bottom up), prefers full stacks; water placed last, bottom layer first |
+| (auto) | Smooth aiming, no parkour/diagonal jumps, 4-block reach (fewer anti-cheat lag-backs) |
 | `/autobuild stop` | Stop everything |
 
 Settings file: `config/autobuilder.json` (pages to scan, click delay, slot numbers).

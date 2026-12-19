@@ -34,6 +34,20 @@ public class AuctionBuyer {
     private Item item;
     private int wait, timeout, page, bestPage, bestSlot, failsThisItem, countBefore;
     private double bestUnit, bestTotal;
+    private int bestTier;
+
+    /**
+     * Lower is better. Needing more than one: a listing that covers the need (or a full stack)
+     * beats a partial stack, which beats a single item. Needing one: any listing is fine.
+     */
+    private int tier(ItemStack st) {
+        int need = Math.max(1, want.getOrDefault(item, 1));
+        if (need == 1) return 0;
+        int target = Math.min(need, st.getMaxCount());
+        if (st.getCount() >= target) return 0;
+        if (st.getCount() > 1) return 1;
+        return 2;
+    }
     public double spent;
     /** Every item type this buyer has bought (cleared per job). */
     public final Set<Item> boughtTypes = new HashSet<>();
@@ -76,7 +90,7 @@ public class AuctionBuyer {
                 beginSearch();
             }
             case OPEN -> {
-                if (isAuctionOpen()) { page = 1; bestSlot = -1; bestUnit = Double.MAX_VALUE; step = Step.SCAN; wait = cfg.actionDelayTicks; }
+                if (isAuctionOpen()) { page = 1; bestSlot = -1; bestUnit = Double.MAX_VALUE; bestTier = 9; step = Step.SCAN; wait = cfg.actionDelayTicks; }
                 else if (--timeout <= 0) { giveUp("/ah didn't open"); }
             }
             case SCAN -> {
@@ -89,7 +103,10 @@ public class AuctionBuyer {
                     if (total <= 0) continue;
                     double unit = total / st.getCount();
                     if (cfg.maxUnitPrice > 0 && unit > cfg.maxUnitPrice) continue;
-                    if (unit < bestUnit) { bestUnit = unit; bestTotal = total; bestPage = page; bestSlot = s; }
+                    int tier = tier(st);
+                    if (tier < bestTier || (tier == bestTier && unit < bestUnit)) {
+                        bestTier = tier; bestUnit = unit; bestTotal = total; bestPage = page; bestSlot = s;
+                    }
                 }
                 if (page < cfg.pagesToScan && hasNextPage()) {
                     click(cfg.nextPageSlot); page++; wait = cfg.actionDelayTicks;
@@ -130,7 +147,8 @@ public class AuctionBuyer {
                     AutoBuilderMod.msg("§aBought " + got + "x " + item.getName().getString() + " for $" + fmt(bestTotal) + " (total $" + fmt(spent) + ")");
                     int left = want.merge(item, -got, Integer::sum);
                     failsThisItem = 0;
-                    if (left > 0) { closeScreen(); beginSearch(); }
+                    if (left > 0 && mc.player.getInventory().getEmptySlot() == -1) { outOfSpace = true; finish(); }
+                    else if (left > 0) { closeScreen(); beginSearch(); }
                     else step = Step.NEXT_ITEM;
                 } else retry();
             }

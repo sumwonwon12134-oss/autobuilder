@@ -27,6 +27,8 @@ public class SchematicData {
     public final Map<BlockPos, String[]> signs = new HashMap<>();
     /** Relative pos -> crafter slots (0-8) that should be disabled. */
     public final Map<BlockPos, Set<Integer>> crafters = new HashMap<>();
+    /** Water sources and waterlogged blocks, placed after everything else (bottom first). */
+    public final List<BlockPos> waters = new ArrayList<>();
     /** Hoppers and crafters to empty after the build. */
     public final List<BlockPos> containers = new ArrayList<>();
     /** Minecarts, armor stands, item frames to place after the blocks. */
@@ -56,15 +58,42 @@ public class SchematicData {
                     if (st == null) continue;
                     Block b = st.getBlock();
                     if (b instanceof HopperBlock || b instanceof CrafterBlock) d.containers.add(new BlockPos(x, y, z));
+                    if (isWater(st)) d.waters.add(new BlockPos(x, y, z));
                     if (b instanceof RepeaterBlock || b instanceof ComparatorBlock
                             || b instanceof NoteBlock || b instanceof LeverBlock || b instanceof CrafterBlock)
                         d.fixups.add(new BlockPos(x, y, z));
                 }
 
+        d.waters.sort(Comparator.comparingInt(BlockPos::getY));
         try { d.readSigns(file); } catch (Exception e) {
             AutoBuilderMod.msg("§eCouldn't read sign text from schematic: " + e.getMessage());
         }
         return d;
+    }
+
+    // ---------- water ----------
+
+    /** A still water source, or a block that should be waterlogged. */
+    public static boolean isWater(BlockState st) {
+        if (st.contains(Properties.WATERLOGGED)) return st.get(Properties.WATERLOGGED);
+        return st.getBlock() == Blocks.WATER && st.getFluidState().isStill();
+    }
+
+    /** Baritone's view: water spots are "don't care" so it never tries to place (or stalls on) water. */
+    public baritone.api.schematic.ISchematic withoutWater() {
+        IStaticSchematic s = schematic;
+        return new baritone.api.schematic.ISchematic() {
+            @Override public boolean inSchematic(int x, int y, int z, BlockState current) {
+                BlockState w = s.getDirect(x, y, z);
+                return s.inSchematic(x, y, z, current) && !(w != null && w.getBlock() == Blocks.WATER);
+            }
+            @Override public BlockState desiredState(int x, int y, int z, BlockState current, List<BlockState> approx) {
+                return s.desiredState(x, y, z, current, approx);
+            }
+            @Override public int widthX() { return s.widthX(); }
+            @Override public int heightY() { return s.heightY(); }
+            @Override public int lengthZ() { return s.lengthZ(); }
+        };
     }
 
     // ---------- materials ----------
@@ -87,12 +116,30 @@ public class SchematicData {
     }
 
     /** Blocks still missing in the world (not counting what's in inventory). */
-    public Map<Item, Integer> remaining(World world, BlockPos origin) {
+    public Map<Item, Integer> remaining(World world, BlockPos origin) { return remaining(world, origin, -1); }
+
+    /** Lowest layer (relative Y) that still has missing blocks, or -1 if none. */
+    public int lowestIncompleteLayer(World world, BlockPos origin) {
+        BlockPos.Mutable p = new BlockPos.Mutable();
+        for (int y = 0; y < schematic.heightY(); y++)
+            for (int x = 0; x < schematic.widthX(); x++)
+                for (int z = 0; z < schematic.lengthZ(); z++) {
+                    BlockState want = schematic.getDirect(x, y, z);
+                    if (want == null || itemFor(want) == null) continue;
+                    p.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
+                    if (world.getBlockState(p).getBlock() != want.getBlock()) return y;
+                }
+        return -1;
+    }
+
+    /** layer = only that relative Y (blocks only, no entities); -1 = everything. */
+    public Map<Item, Integer> remaining(World world, BlockPos origin, int layer) {
         Map<Item, Integer> need = new LinkedHashMap<>();
         BlockPos.Mutable p = new BlockPos.Mutable();
         for (int x = 0; x < schematic.widthX(); x++)
             for (int y = 0; y < schematic.heightY(); y++)
                 for (int z = 0; z < schematic.lengthZ(); z++) {
+                    if (layer >= 0 && y != layer) continue;
                     BlockState want = schematic.getDirect(x, y, z);
                     if (want == null) continue;
                     Item it = itemFor(want);
@@ -101,6 +148,7 @@ public class SchematicData {
                     if (world.getBlockState(p).getBlock() == want.getBlock()) continue;
                     need.merge(it, countFor(want), Integer::sum);
                 }
+        if (layer >= 0) return need;
         for (EntitySpot e : entities) {
             var at = new net.minecraft.util.math.Vec3d(origin.getX(), origin.getY(), origin.getZ()).add(e.rel());
             if (!entityPresent(world, at, e.type())) need.merge(e.item(), 1, Integer::sum);

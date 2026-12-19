@@ -173,7 +173,12 @@ public class Guard {
 
             if (!cfg.repairCommand.isEmpty() && repairCmdCooldown == 0) {
                 if (i < 9) mc.player.getInventory().selectedSlot = i;
-                else { var h = mc.player.playerScreenHandler; mc.interactionManager.clickSlot(h.syncId, i, mc.player.getInventory().selectedSlot, SlotActionType.SWAP, mc.player); }
+                else {
+                    int hb = Inv.freeHotbarSlot();
+                    var h = mc.player.playerScreenHandler;
+                    mc.interactionManager.clickSlot(h.syncId, i, hb, SlotActionType.SWAP, mc.player);
+                    mc.player.getInventory().selectedSlot = hb;
+                }
                 mc.player.networkHandler.sendChatCommand(cfg.repairCommand);
                 AutoBuilderMod.msg("§7/" + cfg.repairCommand + " on " + st.getName().getString());
                 repairCmdCooldown = 20 * 300; wait = 20;
@@ -316,18 +321,7 @@ public class Guard {
         mc.interactionManager.clickSlot(h.syncId, screenSlot(invIndex), 40, SlotActionType.SWAP, mc.player);
     }
 
-    /** Puts the item in the hand: uses its hotbar slot, or swaps it into hotbar slot 9. */
-    private boolean selectHotbar(Item item) {
-        int i = find(item);
-        if (i < 0) return false;
-        if (i >= 9) {
-            var h = mc.player.playerScreenHandler;
-            mc.interactionManager.clickSlot(h.syncId, i, 8, SlotActionType.SWAP, mc.player);
-            i = 8;
-        }
-        mc.player.getInventory().selectedSlot = i;
-        return true;
-    }
+    private boolean selectHotbar(Item item) { return Inv.hold(item); }
 
     private void registerWithBaritone() {
         if (registered) return;
