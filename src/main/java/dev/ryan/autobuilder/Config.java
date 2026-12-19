@@ -79,6 +79,12 @@ public class Config {
     /** If your rank has a repair command (e.g. "repair"), it's used first. */
     public String repairCommand = "";
 
+    // ---- starter kit (bought before each job if missing) ----
+    public boolean buyStarterKit = true;
+    public int kitTotems = 2;
+    public int kitCarrots = 64;
+    public int kitPearls = 16;
+
     // ---- servers ----
     public static class ServerEntry {
         public String name, address;

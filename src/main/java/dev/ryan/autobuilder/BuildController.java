@@ -20,7 +20,7 @@ import java.util.*;
 
 /** Runs the whole job: buy -> build (Baritone clears + places) -> buy more if it runs out -> redstone fixups. */
 public class BuildController {
-    public enum Phase { IDLE, PREP_BUY, BUY, BUILD, WATER, CLEAN, FIXUP, ENTITIES, SEAL_BUY, SEAL, SELL }
+    public enum Phase { IDLE, KIT, PREP_BUY, BUY, BUILD, WATER, CLEAN, FIXUP, ENTITIES, SEAL_BUY, SEAL, SELL }
 
     private final MinecraftClient mc = MinecraftClient.getInstance();
     private final Config cfg;
@@ -84,6 +84,7 @@ public class BuildController {
             case ENTITIES -> "Placing entities " + entIndex + "/" + data.entities.size();
             case SEAL_BUY -> "Buying blocks to seal tunnel: " + buyer.status();
             case SEAL -> (hidden && cfg.sealTunnel ? "Sealing tunnel (" : "Removing temp glass (") + sealBlocks.size() + " blocks)";
+            case KIT -> "Buying starter kit: " + buyer.status();
             case PREP_BUY -> "Buying temporary blocks: " + buyer.status();
             case SELL -> (afterSell != null ? "Selling unneeded blocks" : "Selling leftovers") + " (/sell round " + sellRound + ")";
             default -> data == null ? "No schematic loaded" : "Idle";
@@ -93,12 +94,14 @@ public class BuildController {
     public double spent() { return buyer.spent; }
     public boolean isFinding() { return finder.isActive(); }
 
-    public boolean isRunning() { return phase != Phase.IDLE || finder.isDigging(); }
-    public boolean isBuyingOrFinding() { return phase == Phase.BUY || phase == Phase.PREP_BUY || phase == Phase.SEAL_BUY || phase == Phase.SELL || finder.isActive(); }
+    public boolean isRunning() { // Buying the kit / temp blocks happens before /rtp (often at spawn), so players there don't count.
+        return (phase != Phase.IDLE && phase != Phase.KIT && phase != Phase.PREP_BUY) || finder.isDigging(); }
+    public boolean isBuyingOrFinding() { return phase == Phase.BUY || phase == Phase.KIT || phase == Phase.PREP_BUY || phase == Phase.SEAL_BUY || phase == Phase.SELL || finder.isActive(); }
 
     /** /rtp, dig down, find solid rock, then build there. */
     public void hide(Integer y) {
         if (data == null) { AutoBuilderMod.msg("§cLoad a schematic first: /autobuild load <file>"); return; }
+        if (needKit(() -> hide(y))) return;
         if (y != null) { cfg.hideY = y; cfg.save(); }
         applyBaritoneSettings();
         phase = Phase.IDLE;
@@ -135,6 +138,7 @@ public class BuildController {
 
     public void start(BlockPos at) {
         if (data == null) { AutoBuilderMod.msg("§cLoad a schematic first: /autobuild load <file>"); return; }
+        if (!hiddenStart && needKit(() -> start(at))) return;
         origin = at;
         if (!finder.isActive() && !hiddenStart) {
             tunnel.reset(); hidden = false;
@@ -250,6 +254,7 @@ public class BuildController {
                     afterJob();
                 } else wait = 20;
             }
+            case KIT -> tickKit();
             case PREP_BUY -> {
                 buyer.tick();
                 if (buyer.isDone()) startFinder();
@@ -494,6 +499,55 @@ public class BuildController {
             if (!clickBlock(new BlockHitResult(Vec3d.ofCenter(pos), Direction.UP, pos, false))) return;
             fixClicksLeft = 40;                                // ticks to wait for the menu
         } else if (--fixClicksLeft <= 0) { AutoBuilderMod.msg("§eCrafter at " + pos.toShortString() + " didn't open"); nextFix(); }
+    }
+
+    // ---------- starter kit ----------
+    private Deque<Kit.Step> kitQueue;
+    private Kit.Step kitStep;
+    private Runnable afterKit;
+    private boolean kitChecked;
+
+    /** Starts buying the kit if anything is missing; runs `then` afterwards. True if it started. */
+    private boolean needKit(Runnable then) {
+        if (!cfg.buyStarterKit || kitChecked) { kitChecked = false; return false; }
+        kitQueue = Kit.missing(cfg);
+        if (kitQueue.isEmpty()) return false;
+        AutoBuilderMod.msg("§7Getting the starter kit (" + kitQueue.size() + " things missing)...");
+        afterKit = then;
+        buyer.spent = 0; buyer.boughtTypes.clear();
+        kitStep = null;
+        phase = Phase.KIT;
+        return true;
+    }
+
+    private void tickKit() {
+        if (kitStep != null) {
+            buyer.tick();
+            if (!buyer.isDone()) return;
+            boolean got = Kit.count(kitStep.item()) > 0;
+            if (!got && kitStep.fallback() != null) {
+                AutoBuilderMod.msg("§7No good " + kitStep.item().getName().getString() + ", trying " + kitStep.fallback().getName().getString());
+                kitStep = new Kit.Step(kitStep.fallback(), kitStep.amount(), null, kitStep.quality());
+                startKitBuy();
+                return;
+            }
+            kitStep = null;
+        }
+        kitStep = kitQueue.poll();
+        if (kitStep == null) {
+            phase = Phase.IDLE;
+            kitChecked = true;                 // don't re-check on the call we're about to make
+            Runnable r = afterKit; afterKit = null;
+            AutoBuilderMod.msg("§aStarter kit ready.");
+            r.run();
+            return;
+        }
+        startKitBuy();
+    }
+
+    private void startKitBuy() {
+        if (kitStep.quality() != null) buyer.start(Map.of(kitStep.item(), kitStep.amount()), Map.of(kitStep.item(), kitStep.quality()));
+        else buyer.start(Map.of(kitStep.item(), kitStep.amount()));
     }
 
     // ---------- natural aiming for our own clicks ----------

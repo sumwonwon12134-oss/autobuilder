@@ -54,8 +54,17 @@ public class AuctionBuyer {
 
     public AuctionBuyer(Config cfg) { this.cfg = cfg; }
 
+    /** Optional per-item quality ranking (lower = better, -1 = never buy). Overrides the stack rule. */
+    private Map<Item, java.util.function.ToIntFunction<ItemStack>> quality = Map.of();
+
+    public void start(Map<Item, Integer> amounts, Map<Item, java.util.function.ToIntFunction<ItemStack>> quality) {
+        start(amounts);
+        this.quality = quality;
+    }
+
     /** amounts = how many more of each item to get. */
     public void start(Map<Item, Integer> amounts) {
+        quality = Map.of();
         queue.clear(); want.clear(); failed.clear();
         outOfSpace = false;
         amounts.forEach((it, n) -> { if (n > 0) { queue.add(it); want.put(it, n); } });
@@ -102,7 +111,9 @@ public class AuctionBuyer {
                     if (total <= 0) continue;
                     double unit = total / st.getCount();
                     if (cfg.maxUnitPrice > 0 && unit > cfg.maxUnitPrice) continue;
-                    int tier = tier(st);
+                    var q = quality.get(item);
+                    int tier = q != null ? q.applyAsInt(st) : tier(st);
+                    if (tier < 0) continue;
                     if (tier < bestTier || (tier == bestTier && unit < bestUnit)) {
                         bestTier = tier; bestUnit = unit; bestTotal = total; bestPage = page; bestSlot = s;
                     }
