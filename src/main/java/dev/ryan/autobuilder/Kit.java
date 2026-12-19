@@ -23,15 +23,18 @@ final class Kit {
         return 0;
     }
 
-    /** 0 = Eff V + Unbreaking III + Mending ... 3 = plain. -1 = Silk Touch (glass would drop). */
+    /**
+     * -1 = don't buy (Silk Touch, damaged, or below the required enchants in the config).
+     * Every acceptable listing ranks the same, so the cheapest one is bought.
+     */
     static int toolQuality(ItemStack st) {
+        Config cfg = AutoBuilderMod.CONFIG;
         if (level(st, Enchantments.SILK_TOUCH) > 0) return -1;
+        if (st.isDamageable() && st.getDamage() > 0) return -1;
         int eff = level(st, Enchantments.EFFICIENCY), unb = level(st, Enchantments.UNBREAKING);
         boolean mend = level(st, Enchantments.MENDING) > 0;
-        if (eff >= 5 && unb >= 3 && mend) return 0;
-        if (eff >= 4 && mend) return 1;
-        if (mend || eff >= 4) return 2;
-        return 3;
+        if (eff < cfg.kitMinEfficiency || unb < cfg.kitMinUnbreaking || (cfg.kitRequireMending && !mend)) return -1;
+        return 0; // all acceptable ones are equal; the cheapest wins
     }
 
     private static boolean hasTool(TagKey<Item> tag) {

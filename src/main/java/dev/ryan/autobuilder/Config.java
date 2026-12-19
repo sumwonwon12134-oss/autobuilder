@@ -84,6 +84,12 @@ public class Config {
     public int kitTotems = 2;
     public int kitCarrots = 64;
     public int kitPearls = 16;
+    /** Tools must have at least these enchants (and never Silk Touch) or they won't be bought. */
+    public int kitMinEfficiency = 5;
+    public int kitMinUnbreaking = 3;
+    public boolean kitRequireMending = true;
+    /** Never buy damaged tools/armor from /ah. */
+    public boolean requireFullDurability = true;
 
     // ---- servers ----
     public static class ServerEntry {

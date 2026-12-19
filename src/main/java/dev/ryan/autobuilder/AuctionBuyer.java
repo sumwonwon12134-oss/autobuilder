@@ -94,19 +94,22 @@ public class AuctionBuyer {
                 }
                 item = queue.poll();
                 if (item == null) { finish(); return; }
-                failsThisItem = 0;
+                failsThisItem = 0; queryIdx = 0;
                 beginSearch();
             }
             case OPEN -> {
                 if (isAuctionOpen()) { page = 1; bestSlot = -1; bestUnit = Double.MAX_VALUE; bestTier = 9; step = Step.SCAN; wait = cfg.actionDelayTicks; }
-                else if (--timeout <= 0) { giveUp("/ah didn't open"); }
+                else if (--timeout <= 0) { searchFailed("/ah didn't open" + (mc.currentScreen != null ? " (saw '" + mc.currentScreen.getTitle().getString() + "')" : "")); }
             }
             case SCAN -> {
-                if (!isAuctionOpen()) { giveUp("/ah closed"); return; }
+                // The menu briefly closes/reopens when listings refresh: give it a moment.
+                if (!isAuctionOpen()) { if (++closedTicks > 40) searchFailed("/ah closed"); return; }
+                closedTicks = 0;
                 ScreenHandler h = handler();
                 for (int s = 0; s < cfg.listingSlots && s < h.slots.size(); s++) {
                     ItemStack st = h.getSlot(s).getStack();
                     if (st.isEmpty() || st.getItem() != item) continue;
+                    if (cfg.requireFullDurability && st.isDamageable() && st.getDamage() > 0) continue;
                     double total = price(st);
                     if (total <= 0) continue;
                     double unit = total / st.getCount();
@@ -121,7 +124,7 @@ public class AuctionBuyer {
                 if (page < cfg.pagesToScan && hasNextPage()) {
                     click(cfg.nextPageSlot); page++; wait = cfg.actionDelayTicks;
                 } else if (bestSlot < 0) {
-                    giveUp(cfg.maxUnitPrice > 0 ? "no listing under $" + fmt(cfg.maxUnitPrice) + " each" : "no listings found");
+                    searchFailed(cfg.maxUnitPrice > 0 ? "no good listing under $" + fmt(cfg.maxUnitPrice) + " each" : "no good listings found");
                 } else if (bestPage == page) {
                     step = Step.BUY;
                 } else {                                  // reopen and walk to the right page
@@ -168,11 +171,39 @@ public class AuctionBuyer {
 
     // ---------- helpers ----------
 
+    private int queryIdx, closedTicks;
+
+    /** Search words to try in order: full name (no apostrophes), then its most distinctive word. */
+    static List<String> queries(Item item) {
+        String full = item.getName().getString().replace("'", "").replaceAll("\\s+", " ").trim();
+        List<String> q = new ArrayList<>();
+        q.add(full);
+        String longest = "";
+        for (String w : full.split(" ")) if (w.length() > longest.length()) longest = w;
+        if (!longest.equalsIgnoreCase(full)) q.add(longest);
+        String id = net.minecraft.registry.Registries.ITEM.getId(item).getPath();
+        if (!q.contains(id)) q.add(id);
+        return q;
+    }
+
     private void beginSearch() {
         closeScreen();
-        mc.player.networkHandler.sendChatCommand("ah " + item.getName().getString());
-        step = Step.OPEN; timeout = 60; page = 0;
+        List<String> qs = queries(item);
+        String q = qs.get(Math.min(queryIdx, qs.size() - 1));
+        mc.player.networkHandler.sendChatCommand("ah " + q);
+        step = Step.OPEN; timeout = 60; page = 0; closedTicks = 0;
         wait = cfg.actionDelayTicks;
+    }
+
+    /** Search didn't work: try the next search words before giving up. */
+    private void searchFailed(String why) {
+        if (queryIdx < queries(item).size() - 1) {
+            queryIdx++;
+            AutoBuilderMod.msg("§7" + why + " — searching '" + queries(item).get(queryIdx) + "' instead");
+            beginSearch();
+            return;
+        }
+        giveUp(why);
     }
 
     private void retry() {
@@ -188,9 +219,13 @@ public class AuctionBuyer {
 
     private void finish() { closeScreen(); step = Step.DONE; }
 
+    /** DonutSMP's /ah: titled "Auction..." — search results may be titled differently, so also accept a 6-row chest menu. */
     private boolean isAuctionOpen() {
-        return mc.currentScreen instanceof HandledScreen<?> hs
-                && hs.getTitle().getString().toLowerCase(Locale.ROOT).contains("auction");
+        if (!(mc.currentScreen instanceof HandledScreen<?> hs)) return false;
+        String t = hs.getTitle().getString().toLowerCase(Locale.ROOT);
+        if (t.contains("auction") || t.contains("search") || t.contains("results")) return true;
+        if (t.contains("confirm") || t.contains("sell")) return false;
+        return mc.player.currentScreenHandler instanceof net.minecraft.screen.GenericContainerScreenHandler g && g.getRows() == 6;
     }
 
     private ScreenHandler handler() { return mc.player.currentScreenHandler; }
