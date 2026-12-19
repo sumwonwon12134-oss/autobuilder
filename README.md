@@ -30,6 +30,8 @@ Put schematics (.litematic / .schem / .schematic) in `.minecraft/schematics/` (i
 | `/autobuild signtext a\|b\|c\|d` | Text for the next sign you place by hand |
 | (auto) | Sets repeater delay, comparator mode, note pitch, levers, crafter slots, sign text |
 | `/autobuild hide` | /rtp, dig down to Y -50, check for solid rock, then build (or `hide <y>`) |
+| `/autobuild guard on/off` | Auto totem (buys one if out), pearl away + eat when low, leave if a player comes near during a job |
+| `/autobuild friend <name>` | Add/remove a player who won't make you leave |
 | `/autobuild stop` | Stop everything |
 
 Settings file: `config/autobuilder.json` (pages to scan, click delay, slot numbers).

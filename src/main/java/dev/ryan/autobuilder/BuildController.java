@@ -39,6 +39,9 @@ public class BuildController {
         this.finder = new SpotFinder(cfg);
     }
 
+    public boolean isRunning() { return phase != Phase.IDLE; }
+    public boolean isBuyingOrFinding() { return phase == Phase.BUY || finder.isActive(); }
+
     /** /rtp, dig down, find solid rock, then build there. */
     public void hide(Integer y) {
         if (data == null) { AutoBuilderMod.msg("§cLoad a schematic first: /autobuild load <file>"); return; }

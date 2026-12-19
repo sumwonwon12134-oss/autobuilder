@@ -33,6 +33,21 @@ public class Config {
     /** Leave if another player is within this many blocks. */
     public int hidePlayerRadius = 150;
 
+    // ---- guard ----
+    public boolean guardEnabled = true;
+    /** Keep a totem in the offhand; buy one from /ah if none left. */
+    public boolean autoTotem = true;
+    public boolean buyTotems = true;
+    /** At or below this health (2 = one heart) escape with a pearl if something is attacking, then eat. */
+    public float dangerHealth = 8;
+    /** Eat golden carrots when hunger drops to this (20 = full). */
+    public int eatHunger = 14;
+    /** Disconnect if another player comes near while a build/buy job is running. */
+    public boolean leaveOnPlayer = true;
+    public int leaveRadius = 64;
+    /** Player names that won't make you leave. */
+    public java.util.List<String> friends = new java.util.ArrayList<>();
+
     /** Bottom-right slot of /ah that goes to the next page. */
     public int nextPageSlot = 53;
     /** Number of listing slots on an /ah page (top 5 rows). */

@@ -22,6 +22,7 @@ import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.lit
 public class AutoBuilderMod implements ClientModInitializer {
     public static Config CONFIG;
     public static BuildController CONTROLLER;
+    public static Guard GUARD;
     /** Text for the next sign you place by hand (/autobuild signtext a|b|c|d). */
     private static String[] manualSignText;
     private static AbstractSignEditScreen pendingSign;
@@ -30,10 +31,14 @@ public class AutoBuilderMod implements ClientModInitializer {
     public void onInitializeClient() {
         CONFIG = Config.load();
         CONTROLLER = new BuildController(CONFIG);
+        GUARD = new Guard(CONFIG);
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (pendingSign != null) fillSign(mc);
-            try { CONTROLLER.tick(); }
+            try {
+                GUARD.tick(CONTROLLER);
+                if (!GUARD.busy()) CONTROLLER.tick();
+            }
             catch (NoClassDefFoundError e) { msg("§cBaritone (API jar) isn't installed."); CONTROLLER.phase = BuildController.Phase.IDLE; }
         });
 
@@ -53,7 +58,15 @@ public class AutoBuilderMod implements ClientModInitializer {
                 .then(literal("hide").executes(c -> { CONTROLLER.hide(null); return 1; })
                         .then(argument("y", IntegerArgumentType.integer(-60, 300)).executes(c -> {
                             CONTROLLER.hide(IntegerArgumentType.getInteger(c, "y")); return 1; })))
-                .then(literal("stop").executes(c -> { CONTROLLER.stop(); return 1; }))
+                .then(literal("guard")
+                        .then(literal("on").executes(c -> { CONFIG.guardEnabled = true; CONFIG.save(); msg("§aGuard on."); return 1; }))
+                        .then(literal("off").executes(c -> { CONFIG.guardEnabled = false; CONFIG.save(); GUARD.stopTasks(); msg("§eGuard off."); return 1; })))
+                .then(literal("friend").then(argument("name", StringArgumentType.word()).executes(c -> {
+                    String n = StringArgumentType.getString(c, "name");
+                    if (CONFIG.friends.removeIf(f -> f.equalsIgnoreCase(n))) msg("§eRemoved " + n + " from friends.");
+                    else { CONFIG.friends.add(n); msg("§a" + n + " won't make you leave."); }
+                    CONFIG.save(); return 1; })))
+                .then(literal("stop").executes(c -> { CONTROLLER.stop(); GUARD.stopTasks(); return 1; }))
                 .then(literal("materials").executes(c -> { CONTROLLER.printMaterials(); return 1; }))
                 .then(literal("buy").executes(c -> { CONTROLLER.buyOnly(); return 1; }))
                 .then(literal("cap").then(argument("price", DoubleArgumentType.doubleArg(0)).executes(c -> {
