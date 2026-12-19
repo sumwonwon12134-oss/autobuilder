@@ -38,6 +38,16 @@ public class SpotFinder {
 
     public SpotFinder(Config cfg) { this.cfg = cfg; }
 
+    public String status() {
+        return switch (step) {
+            case RTP, WAIT_TP, SETTLE -> "Teleporting (try " + rtpTries + ")";
+            case CHECK_SURFACE, CHECK_AREA -> "Checking spot";
+            case DIG -> "Digging down to Y " + targetY;
+            case SHIFT -> "Moving to a better spot";
+            default -> "";
+        };
+    }
+
     public boolean isActive() { return step != Step.IDLE; }
 
     /** size = schematic width/height/length. onFound gets the build corner. */

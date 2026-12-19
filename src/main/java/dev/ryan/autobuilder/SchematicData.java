@@ -96,6 +96,22 @@ public class SchematicData {
         return need;
     }
 
+    /** {blocks already right, total blocks} — air in the schematic isn't counted. */
+    public int[] progress(World world, BlockPos origin) {
+        int done = 0, total = 0;
+        BlockPos.Mutable p = new BlockPos.Mutable();
+        for (int x = 0; x < schematic.widthX(); x++)
+            for (int y = 0; y < schematic.heightY(); y++)
+                for (int z = 0; z < schematic.lengthZ(); z++) {
+                    BlockState want = schematic.getDirect(x, y, z);
+                    if (want == null || want.isAir()) continue;
+                    total++;
+                    p.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
+                    if (world.getBlockState(p).getBlock() == want.getBlock()) done++;
+                }
+        return new int[]{done, total};
+    }
+
     // ---------- sign text ----------
 
     private void readSigns(File file) throws Exception {

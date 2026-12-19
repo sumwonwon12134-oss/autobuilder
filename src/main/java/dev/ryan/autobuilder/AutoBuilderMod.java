@@ -8,7 +8,14 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
+import net.minecraft.text.ClickEvent;
+import net.minecraft.text.HoverEvent;
+import org.lwjgl.glfw.GLFW;
 import net.minecraft.client.gui.screen.ingame.AbstractSignEditScreen;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
@@ -26,6 +33,8 @@ public class AutoBuilderMod implements ClientModInitializer {
     /** Text for the next sign you place by hand (/autobuild signtext a|b|c|d). */
     private static String[] manualSignText;
     private static AbstractSignEditScreen pendingSign;
+    private static KeyBinding menuKey;
+    private static boolean openMenu;
 
     @Override
     public void onInitializeClient() {
@@ -33,7 +42,20 @@ public class AutoBuilderMod implements ClientModInitializer {
         CONTROLLER = new BuildController(CONFIG);
         GUARD = new Guard(CONFIG);
 
+        menuKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.autobuilder.menu", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_K, "category.autobuilder"));
+
+        HudRenderCallback.EVENT.register((ctx, tick) -> {
+            var mc = MinecraftClient.getInstance();
+            if (mc.player == null || mc.options.hudHidden || mc.currentScreen instanceof AutoBuildScreen) return;
+            if (!CONTROLLER.isRunning() && !CONTROLLER.isFinding()) return;
+            int w = 220;
+            AutoBuildScreen.drawProgress(ctx, mc.textRenderer, (ctx.getScaledWindowWidth() - w) / 2, 4, w, CONTROLLER);
+        });
+
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            while (menuKey.wasPressed()) mc.setScreen(new AutoBuildScreen());
+            if (openMenu && mc.currentScreen == null) { openMenu = false; mc.setScreen(new AutoBuildScreen()); }
             if (pendingSign != null) fillSign(mc);
             try {
                 GUARD.tick(CONTROLLER);
@@ -47,6 +69,9 @@ public class AutoBuilderMod implements ClientModInitializer {
         });
 
         ClientCommandRegistrationCallback.EVENT.register((d, reg) -> d.register(literal("autobuild")
+                .executes(c -> { openMenu = true; return 1; })
+                .then(literal("menu").executes(c -> { openMenu = true; return 1; }))
+                .then(literal("list").executes(c -> { listFiles(); return 1; }))
                 .then(literal("load").then(argument("file", StringArgumentType.greedyString()).executes(c -> {
                     load(StringArgumentType.getString(c, "file")); return 1; })))
                 .then(literal("start").executes(c -> { CONTROLLER.start(MinecraftClient.getInstance().player.getBlockPos()); return 1; })
@@ -84,7 +109,22 @@ public class AutoBuilderMod implements ClientModInitializer {
         ));
     }
 
-    private static void load(String name) {
+    /** Clickable list of schematic files in chat. */
+    private static void listFiles() {
+        File[] fs = AutoBuildScreen.schematicDir().listFiles(File::isFile);
+        if (fs == null || fs.length == 0) { msg("§7No files in " + AutoBuildScreen.schematicDir().getPath()); return; }
+        Arrays.sort(fs);
+        msg("§eClick a schematic to load it:");
+        var p = MinecraftClient.getInstance().player;
+        for (File f : fs) {
+            String n = f.getName();
+            p.sendMessage(Text.literal("  §b▶ " + n).styled(st -> st
+                    .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/autobuild load " + n))
+                    .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Text.literal("Load " + n)))), false);
+        }
+    }
+
+    public static void load(String name) {
         File dir = new File(MinecraftClient.getInstance().runDirectory, "schematics");
         File f = new File(dir, name);
         if (!f.exists()) for (String ext : new String[]{".litematic", ".schem", ".schematic"}) {

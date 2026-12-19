@@ -17,6 +17,11 @@ Profile -> ... -> Open Folder -> `mods/`. Put in: `autobuilder-1.0.0.jar`,
 the same `baritone-api-fabric` jar, and Fabric API.
 
 ## Use
+Press **K** (or type `/autobuild`) to open the menu: pick a schematic from the list,
+then Build here / Hide & build / Buy only. A progress bar shows at the top of the screen
+while it works. `/autobuild list` prints clickable file names in chat.
+The commands below still work too.
+
 Put schematics (.litematic / .schem / .schematic) in `.minecraft/schematics/` (in the profile folder).
 
 | Command | Does |

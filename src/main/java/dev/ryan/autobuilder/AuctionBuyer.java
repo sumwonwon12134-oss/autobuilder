@@ -47,6 +47,11 @@ public class AuctionBuyer {
         step = queue.isEmpty() ? Step.DONE : Step.NEXT_ITEM;
     }
 
+    public String status() {
+        if (step == Step.DONE || item == null) return "";
+        return item.getName().getString() + " (" + Math.max(0, want.getOrDefault(item, 0)) + " left, " + queue.size() + " more items)";
+    }
+
     public boolean isDone() { return step == Step.DONE; }
     public Set<Item> failedItems() { return failed; }
     public void stop() { step = Step.DONE; closeScreen(); }

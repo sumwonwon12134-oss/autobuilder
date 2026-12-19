@@ -39,6 +39,34 @@ public class BuildController {
         this.finder = new SpotFinder(cfg);
     }
 
+    private int progressTimer;
+    private float progress;
+    public float fixProgress() { return data == null || data.fixups.isEmpty() ? 1 : fixIndex / (float) data.fixups.size(); }
+
+    /** 0..1 share of schematic blocks placed (updated every 2 s while running). */
+    public float progress() {
+        if (data == null || origin == null || mc.world == null) return 0;
+        if (progressTimer-- <= 0) {
+            progressTimer = 40;
+            int[] p = data.progress(mc.world, origin);
+            progress = p[1] == 0 ? 1 : p[0] / (float) p[1];
+        }
+        return progress;
+    }
+
+    public String status() {
+        if (finder.isActive()) return "Finding hidden spot: " + finder.status();
+        return switch (phase) {
+            case BUY -> buyOnlyMode ? "Buying: " + buyer.status() : "Buying from /ah: " + buyer.status();
+            case BUILD -> "Building";
+            case FIXUP -> "Setting redstone/crafters " + fixIndex + "/" + data.fixups.size();
+            default -> data == null ? "No schematic loaded" : "Idle";
+        };
+    }
+
+    public double spent() { return buyer.spent; }
+    public boolean isFinding() { return finder.isActive(); }
+
     public boolean isRunning() { return phase != Phase.IDLE; }
     public boolean isBuyingOrFinding() { return phase == Phase.BUY || finder.isActive(); }
 
@@ -82,6 +110,18 @@ public class BuildController {
         try { baritone().getPathingBehavior().cancelEverything(); } catch (Throwable ignored) {}
         phase = Phase.IDLE; buyOnlyMode = false;
         AutoBuilderMod.msg("§7Stopped.");
+    }
+
+    /** "Item  have / need" lines, biggest first. */
+    public List<String> materialLines() {
+        List<String> out = new ArrayList<>();
+        if (data == null || mc.world == null) return out;
+        BlockPos o = origin != null ? origin : mc.player.getBlockPos();
+        data.remaining(mc.world, o).entrySet().stream().sorted((a, b) -> b.getValue() - a.getValue()).forEach(e -> {
+            int have = mc.player.getInventory().count(e.getKey());
+            out.add((have >= e.getValue() ? "§a" : "§c") + e.getKey().getName().getString() + " §7" + have + " / " + e.getValue());
+        });
+        return out;
     }
 
     public void printMaterials() {
