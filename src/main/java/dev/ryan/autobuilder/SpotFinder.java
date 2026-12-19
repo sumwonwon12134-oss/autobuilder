@@ -95,6 +95,10 @@ public class SpotFinder {
             case SETTLE -> step = Step.CHECK_SURFACE;
             case CHECK_SURFACE -> {
                 if (playerNearby()) { retryRtp("another player is nearby"); return; }
+                String far = coordProblem();
+                if (far != null) { retryRtp(far); return; }
+                String base = baseNearby();
+                if (base != null) { retryRtp(base); return; }
                 BlockPos feet = mc.player.getBlockPos();
                 int surface = mc.world.getTopY(Heightmap.Type.MOTION_BLOCKING, feet.getX(), feet.getZ());
                 BlockState top = mc.world.getBlockState(new BlockPos(feet.getX(), surface - 1, feet.getZ()));
@@ -116,6 +120,8 @@ public class SpotFinder {
             }
             case CHECK_AREA -> {
                 if (playerNearby()) { retryRtp("another player is nearby"); return; }
+                String base = baseNearby();
+                if (base != null) { retryRtp(base + " underground"); return; }
                 String bad = checkArea(mc.player.getBlockPos());
                 if (bad == null) {
                     BlockPos corner = mc.player.getBlockPos();
@@ -152,6 +158,52 @@ public class SpotFinder {
     private void fail(String why) {
         AutoBuilderMod.msg("§cCouldn't find a spot: " + why);
         step = Step.IDLE;
+    }
+
+    /** null = coords OK. */
+    private String coordProblem() {
+        if (cfg.minCoord <= 0) return null;
+        int x = Math.abs(mc.player.getBlockX()), z = Math.abs(mc.player.getBlockZ());
+        boolean ok = cfg.minCoordBothAxes ? (x >= cfg.minCoord && z >= cfg.minCoord) : (x >= cfg.minCoord || z >= cfg.minCoord);
+        return ok ? null : "too close to spawn (" + mc.player.getBlockX() + ", " + mc.player.getBlockZ() + "), need ±" + cfg.minCoord;
+    }
+
+    private static final java.util.Set<net.minecraft.block.entity.BlockEntityType<?>> PLAYER_MADE = java.util.Set.of(
+            net.minecraft.block.entity.BlockEntityType.CHEST, net.minecraft.block.entity.BlockEntityType.TRAPPED_CHEST,
+            net.minecraft.block.entity.BlockEntityType.BARREL, net.minecraft.block.entity.BlockEntityType.FURNACE,
+            net.minecraft.block.entity.BlockEntityType.BLAST_FURNACE, net.minecraft.block.entity.BlockEntityType.SMOKER,
+            net.minecraft.block.entity.BlockEntityType.HOPPER, net.minecraft.block.entity.BlockEntityType.DROPPER,
+            net.minecraft.block.entity.BlockEntityType.DISPENSER, net.minecraft.block.entity.BlockEntityType.SHULKER_BOX,
+            net.minecraft.block.entity.BlockEntityType.ENDER_CHEST, net.minecraft.block.entity.BlockEntityType.BED,
+            net.minecraft.block.entity.BlockEntityType.SIGN, net.minecraft.block.entity.BlockEntityType.HANGING_SIGN,
+            net.minecraft.block.entity.BlockEntityType.BANNER, net.minecraft.block.entity.BlockEntityType.BEACON,
+            net.minecraft.block.entity.BlockEntityType.BREWING_STAND, net.minecraft.block.entity.BlockEntityType.ENCHANTING_TABLE,
+            net.minecraft.block.entity.BlockEntityType.CRAFTER, net.minecraft.block.entity.BlockEntityType.COMPARATOR,
+            net.minecraft.block.entity.BlockEntityType.JUKEBOX, net.minecraft.block.entity.BlockEntityType.CONDUIT);
+
+    /** null = no base nearby. Counts player-made block entities + frames/armor stands in loaded chunks. */
+    private String baseNearby() {
+        int cx = mc.player.getBlockX() >> 4, cz = mc.player.getBlockZ() >> 4, r = cfg.baseCheckChunks, count = 0;
+        BlockPos first = null;
+        for (int x = cx - r; x <= cx + r; x++)
+            for (int z = cz - r; z <= cz + r; z++) {
+                var chunk = mc.world.getChunkManager().getWorldChunk(x, z);
+                if (chunk == null) continue;
+                for (var be : chunk.getBlockEntities().values()) {
+                    if (!PLAYER_MADE.contains(be.getType())) continue;
+                    // Our own build area doesn't exist yet here, so anything counts.
+                    count++;
+                    if (first == null) first = be.getPos();
+                }
+            }
+        for (var e : mc.world.getEntities()) {
+            if (e instanceof net.minecraft.entity.decoration.ArmorStandEntity
+                    || e instanceof net.minecraft.entity.decoration.ItemFrameEntity
+                    || e instanceof net.minecraft.entity.vehicle.ChestMinecartEntity && e.getY() > 40) {
+                if (e.squaredDistanceTo(mc.player) < (r * 16.0) * (r * 16.0)) { count++; if (first == null) first = e.getBlockPos(); }
+            }
+        }
+        return count >= cfg.baseBlockLimit ? "base nearby (" + count + " player blocks, e.g. at " + first.toShortString() + ")" : null;
     }
 
     private boolean playerNearby() {

@@ -27,7 +27,15 @@ public class Config {
     /** When the job is done, sell leftover bought blocks and dug-up junk with /sell. */
     public boolean sellLeftovers = true;
     /** How many /rtp tries before giving up. */
-    public int rtpAttempts = 6;
+    public int rtpAttempts = 20;
+    /** Only accept spots this far from 0,0 (e.g. 180000 = beyond ±180,000). 0 = off. */
+    public int minCoord = 180000;
+    /** true = both X and Z must be past minCoord; false = either one. */
+    public boolean minCoordBothAxes = true;
+    /** Look for player bases within this many chunks (16 blocks each). */
+    public int baseCheckChunks = 6;
+    /** Teleport again if at least this many player-made things are nearby. */
+    public int baseBlockLimit = 4;
     /** Seconds to wait between /rtp tries (server cooldown). */
     public int rtpCooldownSeconds = 15;
     /** Y level to dig down to for hidden builds (bedrock is at -64). */
