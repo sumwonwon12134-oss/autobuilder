@@ -113,7 +113,8 @@ public class BuildController {
         buyer.spent = 0; buyer.boughtTypes.clear();
         int shortTemp = cfg.tempBlocks - throwawayCount();
         if (shortTemp > 0) {
-            AutoBuilderMod.msg("§7Buying " + shortTemp + " temporary blocks first...");
+            shortTemp = (shortTemp + 63) / 64 * 64;              // whole stacks
+            AutoBuilderMod.msg("§7Buying " + shortTemp + " glass (temporary blocks) first...");
             buyer.start(Map.of(Items.GLASS, shortTemp));
             phase = Phase.PREP_BUY;
         } else startFinder();
@@ -369,7 +370,7 @@ public class BuildController {
             if (short_ > 0) out.put(it, short_);
         });
         int shortTemp = cfg.tempBlocks - throwawayCount();
-        if (shortTemp > 0) out.merge(Items.GLASS, shortTemp, Integer::sum);
+        if (shortTemp > 0) out.merge(Items.GLASS, (shortTemp + 63) / 64 * 64, Integer::sum); // whole stacks
         return out;
     }
 
