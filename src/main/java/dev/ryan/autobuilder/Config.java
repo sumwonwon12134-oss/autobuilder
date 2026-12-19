@@ -13,7 +13,9 @@ public class Config {
     /** Stop buying once this much has been spent in one job. 0 = no limit. */
     public double maxTotalSpend = 0;
     /** How many /ah pages to compare before buying. */
-    public int pagesToScan = 2;
+    public int pagesToScan = 5;
+    /** Bumped when defaults change so old config files get the new values. */
+    public int configVersion = 2;
     /** Ticks to wait between GUI actions (20 ticks = 1s). */
     public int actionDelayTicks = 8;
     /** Command used to random-teleport (no slash). */
@@ -99,7 +101,11 @@ public class Config {
 
     public static Config load() {
         try {
-            if (Files.exists(FILE)) return GSON.fromJson(Files.readString(FILE), Config.class);
+            if (Files.exists(FILE)) {
+                Config c = GSON.fromJson(Files.readString(FILE), Config.class);
+                if (c.configVersion < 2) { c.pagesToScan = Math.max(c.pagesToScan, 5); c.configVersion = 2; c.save(); }
+                return c;
+            }
         } catch (Exception ignored) {}
         Config c = new Config();
         c.save();

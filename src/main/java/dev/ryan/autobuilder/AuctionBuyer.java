@@ -37,18 +37,17 @@ public class AuctionBuyer {
     private int bestTier;
 
     /**
-     * Lower is better. Needing more than one: a listing that covers the need (or a full stack)
-     * beats a partial stack, which beats a single item. Needing one: any listing is fine.
+     * Lower is better. Needing more than one: full stack > covers the need > partial stack > single.
+     * Needing one: any listing is fine. Price only decides between listings of the same tier.
      */
     private int tier(ItemStack st) {
         int need = Math.max(1, want.getOrDefault(item, 1));
-        if (need == 1) return 0;
-        int target = Math.min(need, st.getMaxCount());
-        if (st.getCount() >= target) return 0;
-        if (st.getCount() > 1) return 1;
-        return 2;
-    }
-    public double spent;
+        if (need == 1 || st.getMaxCount() == 1) return 0;
+        if (st.getCount() == st.getMaxCount()) return 0;          // full stack
+        if (st.getCount() >= Math.min(need, st.getMaxCount())) return 1; // covers what we need
+        if (st.getCount() > 1) return 2;                         // partial stack
+        return 3;                                                // single
+    }    public double spent;
     /** Every item type this buyer has bought (cleared per job). */
     public final Set<Item> boughtTypes = new HashSet<>();
     public boolean outOfSpace;
