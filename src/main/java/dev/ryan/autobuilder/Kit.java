@@ -53,9 +53,9 @@ final class Kit {
     /** What's missing right now. */
     static Deque<Step> missing(Config cfg) {
         Deque<Step> q = new ArrayDeque<>();
-        if (!hasTool(ItemTags.PICKAXES)) q.add(new Step(Items.NETHERITE_PICKAXE, 1, Items.DIAMOND_PICKAXE, Kit::toolQuality));
-        if (!hasTool(ItemTags.AXES)) q.add(new Step(Items.NETHERITE_AXE, 1, Items.DIAMOND_AXE, Kit::toolQuality));
-        if (!hasTool(ItemTags.SHOVELS)) q.add(new Step(Items.NETHERITE_SHOVEL, 1, Items.DIAMOND_SHOVEL, Kit::toolQuality));
+        if (!hasTool(ItemTags.PICKAXES)) q.add(new Step(Items.DIAMOND_PICKAXE, 1, null, Kit::toolQuality));
+        if (!hasTool(ItemTags.AXES)) q.add(new Step(Items.DIAMOND_AXE, 1, null, Kit::toolQuality));
+        if (!hasTool(ItemTags.SHOVELS)) q.add(new Step(Items.DIAMOND_SHOVEL, 1, null, Kit::toolQuality));
         int[] want = {cfg.kitTotems, cfg.kitCarrots, cfg.kitPearls};
         Item[] items = {Items.TOTEM_OF_UNDYING, Items.GOLDEN_CARROT, Items.ENDER_PEARL};
         for (int i = 0; i < 3; i++) {
