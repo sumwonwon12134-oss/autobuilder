@@ -40,7 +40,7 @@ Put schematics (.litematic / .schem / .schematic) in `.minecraft/schematics/` (i
 | `/autobuild signtext a\|b\|c\|d` | Text for the next sign you place by hand |
 | (auto) | Places minecarts (all kinds) on rails, armor stands, item frames from the schematic |
 | (auto) | Sets repeater delay, comparator mode, note pitch, levers, crafter slots, sign text |
-| `/autobuild hide` | /rtp (re-rolls until past ±180,000 and no bases/players nearby), dig down, check solid rock, build |
+| `/autobuild hide` | /rtp (re-rolls until past ±130,000 and no bases/players nearby), dig down, check solid rock, build |
 | `/autobuild guard on/off` | Auto totem (buys one if out), pearl away + eat when low, leave if a player comes near during a job |
 | `/autobuild friend <name>` | Add/remove a player who won't make you leave |
 | (auto) | Hidden builds: /sethome base, then puts back every block dug for the tunnel |

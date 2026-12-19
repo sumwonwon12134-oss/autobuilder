@@ -30,8 +30,8 @@ public class Config {
     public boolean sellLeftovers = true;
     /** How many /rtp tries before giving up. */
     public int rtpAttempts = 20;
-    /** Only accept spots this far from 0,0 (e.g. 180000 = beyond ±180,000). 0 = off. */
-    public int minCoord = 180000;
+    /** Only accept spots this far from 0,0 (e.g. 130000 = beyond ±130,000). 0 = off. */
+    public int minCoord = 130000;
     /** true = both X and Z must be past minCoord; false = either one. */
     public boolean minCoordBothAxes = true;
     /** Look for player bases within this many chunks (16 blocks each). */
@@ -104,11 +104,12 @@ public class Config {
             if (Files.exists(FILE)) {
                 Config c = GSON.fromJson(Files.readString(FILE), Config.class);
                 if (c.configVersion < 2) { c.pagesToScan = Math.max(c.pagesToScan, 5); c.configVersion = 2; c.save(); }
+                if (c.configVersion < 3) { c.minCoord = 130000; c.minCoordBothAxes = true; c.configVersion = 3; c.save(); }
                 return c;
             }
         } catch (Exception ignored) {}
         Config c = new Config();
-        c.configVersion = 2;
+        c.configVersion = 3;
         c.save();
         return c;
     }
