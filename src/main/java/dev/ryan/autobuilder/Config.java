@@ -20,6 +20,8 @@ public class Config {
     public String rtpCommand = "rtp";
     /** If /rtp opens a menu, click the item whose name contains this. */
     public String rtpMenuChoice = "overworld";
+    /** Region to /rtp into: "NA West", "NA East", "EU", "Asia", or "Any". */
+    public String rtpRegion = "NA West";
     /** How many /rtp tries before giving up. */
     public int rtpAttempts = 6;
     /** Seconds to wait between /rtp tries (server cooldown). */

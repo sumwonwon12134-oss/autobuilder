@@ -79,6 +79,11 @@ public class AutoBuildScreen extends Screen {
         toggle(rx, y, bw, "Seal tunnel", cfg.sealTunnel, () -> cfg.sealTunnel = !cfg.sealTunnel);
         toggle(rx + (bw + 4), y, bw, "Buy food", cfg.autoBuyFood, () -> cfg.autoBuyFood = !cfg.autoBuyFood);
         toggle(rx + 2 * (bw + 4), y, bw, "Auto repair", cfg.autoRepair, () -> cfg.autoRepair = !cfg.autoRepair);
+        addDrawableChild(ButtonWidget.builder(Text.literal("RTP: §b" + cfg.rtpRegion), b -> {
+            List<String> regions = List.of("NA West", "NA East", "EU", "Asia", "Any");
+            cfg.rtpRegion = regions.get((regions.indexOf(cfg.rtpRegion) + 1) % regions.size());
+            cfg.save(); clearAndInit();
+        }).dimensions(rx + 3 * (bw + 4), y, bw, 20).build());
 
         y += 36;  // labels drawn above the fields
         field(rx, y, bw, cfg.maxUnitPrice == 0 ? "" : AuctionBuyer.fmt(cfg.maxUnitPrice), "no cap", v -> cfg.maxUnitPrice = v);

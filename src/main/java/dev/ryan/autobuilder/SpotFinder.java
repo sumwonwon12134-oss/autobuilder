@@ -33,7 +33,7 @@ public class SpotFinder {
     private Step step = Step.IDLE;
     private int wait, timeout, rtpTries, shifts, w, h, l, targetY;
     private Vec3d beforeTp;
-    private boolean menuClicked;
+    private int lastMenuSync = -1, menuClicks;
     private Consumer<BlockPos> onFound;
 
     public SpotFinder(Config cfg) { this.cfg = cfg; }
@@ -77,7 +77,7 @@ public class SpotFinder {
                 if (++rtpTries > cfg.rtpAttempts) { fail("no good spot after " + cfg.rtpAttempts + " teleports"); return; }
                 AutoBuilderMod.msg("§7/" + cfg.rtpCommand + " (try " + rtpTries + ")");
                 beforeTp = mc.player.getPos();
-                menuClicked = false;
+                lastMenuSync = -1; menuClicks = 0;
                 mc.player.networkHandler.sendChatCommand(cfg.rtpCommand);
                 step = Step.WAIT_TP; timeout = 20 * 40; wait = 10;
             }
@@ -182,21 +182,44 @@ public class SpotFinder {
         return null;
     }
 
-    /** DonutSMP's /rtp may open a menu: click the Overworld option (or a grass block). */
+    /** Does an item name (+ hover text) match the chosen region? */
+    static boolean matchesRegion(String text, String region) {
+        String t = text.toLowerCase(Locale.ROOT), r = region.toLowerCase(Locale.ROOT);
+        boolean na = t.contains("na") || t.contains("us") || t.contains("america") || t.contains("north");
+        return switch (r) {
+            case "na west" -> t.contains("west") && !t.contains("eu") && (na || !t.contains("asia"));
+            case "na east" -> t.contains("east") && !t.contains("eu") && !t.contains("asia");
+            case "eu" -> t.contains("eu");
+            case "asia" -> t.contains("asia");
+            default -> false;
+        };
+    }
+
+    /**
+     * DonutSMP's /rtp can open menus (region, then dimension). On each new menu click the
+     * chosen region if it's there, otherwise Overworld, otherwise a grass block.
+     */
     private void clickRtpMenu() {
-        if (menuClicked || !(mc.currentScreen instanceof HandledScreen<?>)) return;
+        if (!(mc.currentScreen instanceof HandledScreen<?>) || menuClicks >= 3) return;
         ScreenHandler hnd = mc.player.currentScreenHandler;
-        int pick = -1;
+        if (hnd.syncId == lastMenuSync) return;
+        int region = -1, world = -1, grass = -1;
         int top = hnd.slots.size() - 36; // skip the player's own inventory
         for (int s = 0; s < top; s++) {
             ItemStack st = hnd.getSlot(s).getStack();
             if (st.isEmpty()) continue;
-            if (st.getName().getString().toLowerCase(Locale.ROOT).contains(cfg.rtpMenuChoice.toLowerCase(Locale.ROOT))) { pick = s; break; }
-            if (pick < 0 && st.isOf(Items.GRASS_BLOCK)) pick = s;
+            StringBuilder text = new StringBuilder(st.getName().getString());
+            var lore = st.get(net.minecraft.component.DataComponentTypes.LORE);
+            if (lore != null) lore.lines().forEach(l -> text.append(' ').append(l.getString()));
+            if (region < 0 && matchesRegion(text.toString(), cfg.rtpRegion)) region = s;
+            if (world < 0 && st.getName().getString().toLowerCase(Locale.ROOT).contains(cfg.rtpMenuChoice.toLowerCase(Locale.ROOT))) world = s;
+            if (grass < 0 && st.isOf(Items.GRASS_BLOCK)) grass = s;
         }
-        if (pick >= 0) {
-            mc.interactionManager.clickSlot(hnd.syncId, pick, 0, SlotActionType.PICKUP, mc.player);
-            menuClicked = true;
-        }
+        int pick = region >= 0 ? region : world >= 0 ? world : grass;
+        if (pick < 0) return;
+        mc.interactionManager.clickSlot(hnd.syncId, pick, 0, SlotActionType.PICKUP, mc.player);
+        lastMenuSync = hnd.syncId;
+        menuClicks++;
+        timeout = Math.max(timeout, 20 * 30);
     }
 }
