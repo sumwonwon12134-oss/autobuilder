@@ -63,6 +63,18 @@ public class Config {
     /** If your rank has a repair command (e.g. "repair"), it's used first. */
     public String repairCommand = "";
 
+    // ---- servers ----
+    public static class ServerEntry {
+        public String name, address;
+        public ServerEntry() {}
+        public ServerEntry(String n, String a) { name = n; address = a; }
+    }
+    /** Servers shown in the picker. Add your own in the menu. */
+    public java.util.List<ServerEntry> servers = new java.util.ArrayList<>(java.util.List.of(
+            new ServerEntry("DonutSMP (main, US)", "donutsmp.net"),
+            new ServerEntry("DonutSMP play", "play.donutsmp.net"),
+            new ServerEntry("DonutSMP Asia", "asia.donutsmp.net")));
+
     /** Bottom-right slot of /ah that goes to the next page. */
     public int nextPageSlot = 53;
     /** Number of listing slots on an /ah page (top 5 rows). */

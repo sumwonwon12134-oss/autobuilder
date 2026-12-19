@@ -66,6 +66,12 @@ public class AutoBuilderMod implements ClientModInitializer {
 
         ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> {
             if (screen instanceof AbstractSignEditScreen s) pendingSign = s;
+            if (screen instanceof net.minecraft.client.gui.screen.TitleScreen
+                    || screen instanceof net.minecraft.client.gui.screen.multiplayer.MultiplayerScreen) {
+                net.fabricmc.fabric.api.client.screen.v1.Screens.getButtons(screen).add(
+                        net.minecraft.client.gui.widget.ButtonWidget.builder(Text.literal("AutoBuilder servers"),
+                                b -> mc.setScreen(new ServerPickerScreen(screen))).dimensions(4, 4, 120, 20).build());
+            }
         });
 
         ClientCommandRegistrationCallback.EVENT.register((d, reg) -> d.register(literal("autobuild")

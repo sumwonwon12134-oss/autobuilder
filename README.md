@@ -16,6 +16,11 @@ comparator mode, note block pitch and levers.
 Profile -> ... -> Open Folder -> `mods/`. Put in: `autobuilder-1.0.0.jar`,
 the same `baritone-api-fabric` jar, and Fabric API.
 
+## Server picker
+On the title screen or Multiplayer screen, click **AutoBuilder servers** (top-left).
+It pings every saved server and shows ping + players. Click Join, or **Join best**
+(lowest ping; fewest players if pings are close). Add your own addresses at the bottom.
+
 ## Use
 Press **K** (or type `/autobuild`) to open the menu: pick a schematic from the list,
 then Build here / Hide & build / Buy only. A progress bar shows at the top of the screen
