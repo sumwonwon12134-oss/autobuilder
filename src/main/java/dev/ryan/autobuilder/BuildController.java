@@ -85,7 +85,7 @@ public class BuildController {
             case SEAL_BUY -> "Buying blocks to seal tunnel: " + buyer.status();
             case SEAL -> (hidden && cfg.sealTunnel ? "Sealing tunnel (" : "Removing temp glass (") + sealBlocks.size() + " blocks)";
             case PREP_BUY -> "Buying temporary blocks: " + buyer.status();
-            case SELL -> "Selling leftovers (/sell round " + sellRound + ")";
+            case SELL -> (afterSell != null ? "Selling unneeded blocks" : "Selling leftovers") + " (/sell round " + sellRound + ")";
             default -> data == null ? "No schematic loaded" : "Idle";
         };
     }
@@ -264,17 +264,39 @@ public class BuildController {
             Items.TUFF, Items.ANDESITE, Items.DIORITE, Items.GRANITE, Items.DEEPSLATE, Items.STONE, Items.NETHERRACK,
             Items.SAND, Items.CALCITE, Items.SMOOTH_BASALT);
     private int sellRound, sellTimer;
+    /** Items not to sell (still needed). Empty at the end of a job. */
+    private Set<Item> keep = Set.of();
+    /** What to do after selling (null = job over). */
+    private Runnable afterSell;
 
     private void afterJob() {
         phase = Phase.IDLE;
+        keep = Set.of();
+        afterSell = null;
         if (!cfg.sellLeftovers || sellableSlots().isEmpty()) return;
         AutoBuilderMod.msg("§7Selling leftover blocks with /sell...");
         phase = Phase.SELL; sellRound = 0; sellTimer = 0;
     }
 
+    /** Mid-build: if inventory is nearly full, sell blocks the rest of the build doesn't need, then continue. */
+    private boolean sellUnneededIfFull(Runnable then) {
+        if (!cfg.sellLeftovers) return false;
+        int free = 0;
+        for (int i = 0; i < 36; i++) if (mc.player.getInventory().getStack(i).isEmpty()) free++;
+        if (free >= 6) return false;
+        keep = new HashSet<>(data.remaining(mc.world, origin).keySet());
+        keep.add(Items.GLASS);
+        if (sellableSlots().isEmpty()) { keep = Set.of(); return false; }
+        AutoBuilderMod.msg("§7Inventory almost full, selling blocks the build doesn't need...");
+        afterSell = then;
+        phase = Phase.SELL; sellRound = 0; sellTimer = 0;
+        return true;
+    }
+
     private boolean sellable(net.minecraft.item.ItemStack st) {
         if (st.isEmpty() || !(st.getItem() instanceof net.minecraft.item.BlockItem bi)) return false;
         if (bi.getBlock() instanceof net.minecraft.block.ShulkerBoxBlock || st.isOf(Items.ENDER_CHEST)) return false;
+        if (keep.contains(st.getItem())) return false;
         return JUNK.contains(st.getItem()) || buyer.boughtTypes.contains(st.getItem());
     }
 
@@ -289,6 +311,11 @@ public class BuildController {
         var screen = mc.currentScreen;
         if (!(screen instanceof net.minecraft.client.gui.screen.ingame.GenericContainerScreen gs)) {
             if (sellableSlots().isEmpty() || sellRound >= 5) {
+                if (afterSell != null) {
+                    Runnable r = afterSell; afterSell = null; keep = Set.of();
+                    AutoBuilderMod.msg("§7Sold. Back to building.");
+                    r.run(); return;
+                }
                 AutoBuilderMod.msg("§a§lAll done. §7Spent $" + AuctionBuyer.fmt(buyer.spent) + ", leftovers sold.");
                 phase = Phase.IDLE; return;
             }
@@ -314,6 +341,7 @@ public class BuildController {
     }
 
     private void startBuying() {
+        if (!buyOnlyMode && sellUnneededIfFull(this::startBuying)) return;
         Map<Item, Integer> need = toBuy();
         buyer.start(need);
         phase = Phase.BUY;
