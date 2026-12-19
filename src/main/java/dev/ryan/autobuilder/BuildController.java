@@ -19,7 +19,7 @@ import java.util.*;
 
 /** Runs the whole job: buy -> build (Baritone clears + places) -> buy more if it runs out -> redstone fixups. */
 public class BuildController {
-    public enum Phase { IDLE, BUY, BUILD, FIXUP, SEAL_BUY, SEAL }
+    public enum Phase { IDLE, BUY, BUILD, FIXUP, ENTITIES, SEAL_BUY, SEAL }
 
     private final MinecraftClient mc = MinecraftClient.getInstance();
     private final Config cfg;
@@ -64,6 +64,7 @@ public class BuildController {
             case BUY -> buyOnlyMode ? "Buying: " + buyer.status() : "Buying from /ah: " + buyer.status();
             case BUILD -> "Building";
             case FIXUP -> "Setting redstone/crafters " + fixIndex + "/" + data.fixups.size();
+            case ENTITIES -> "Placing entities " + entIndex + "/" + data.entities.size();
             case SEAL_BUY -> "Buying blocks to seal tunnel: " + buyer.status();
             case SEAL -> "Sealing tunnel (" + sealBlocks.size() + " blocks)";
             default -> data == null ? "No schematic loaded" : "Idle";
@@ -73,7 +74,7 @@ public class BuildController {
     public double spent() { return buyer.spent; }
     public boolean isFinding() { return finder.isActive(); }
 
-    public boolean isRunning() { return phase != Phase.IDLE; }
+    public boolean isRunning() { return phase != Phase.IDLE || finder.isDigging(); }
     public boolean isBuyingOrFinding() { return phase == Phase.BUY || finder.isActive(); }
 
     /** /rtp, dig down, find solid rock, then build there. */
@@ -151,7 +152,7 @@ public class BuildController {
     // ---------- tick ----------
 
     public void tick() {
-        if (finder.isActive() || phase == Phase.BUY || phase == Phase.BUILD || phase == Phase.FIXUP) tunnel.tick();
+        if (finder.isActive() || phase == Phase.BUY || phase == Phase.BUILD || phase == Phase.FIXUP || phase == Phase.ENTITIES) tunnel.tick();
         if (finder.isActive()) { finder.tick(); return; }
         if (phase == Phase.IDLE || mc.player == null || mc.world == null) return;
         if (wait > 0) { wait--; return; }
@@ -185,6 +186,7 @@ public class BuildController {
                 } else wait = 20;
             }
             case FIXUP -> tickFixup();
+            case ENTITIES -> tickEntities();
             case SEAL_BUY -> {
                 buyer.tick();
                 if (buyer.isDone()) startSealBuild();
@@ -277,9 +279,12 @@ public class BuildController {
 
     private void tickFixup() {
         if (fixIndex >= data.fixups.size()) {
-            AutoBuilderMod.msg("§a§lBuild finished! §7Spent $" + AuctionBuyer.fmt(buyer.spent));
-            phase = Phase.IDLE;
-            if (hidden && cfg.sealTunnel && !tunnel.broken.isEmpty()) beginSeal();
+            if (!data.entities.isEmpty()) {
+                AutoBuilderMod.msg("§7Placing " + data.entities.size() + " minecarts/armor stands/item frames...");
+                phase = Phase.ENTITIES; entIndex = 0; entTries = 0; walking = false;
+                return;
+            }
+            finishBuild();
             return;
         }
         BlockPos rel = data.fixups.get(fixIndex);
@@ -345,6 +350,62 @@ public class BuildController {
                     new BlockHitResult(Vec3d.ofCenter(pos), Direction.UP, pos, false));
             fixClicksLeft = 40;                                // ticks to wait for the menu
         } else if (--fixClicksLeft <= 0) { AutoBuilderMod.msg("§eCrafter at " + pos.toShortString() + " didn't open"); nextFix(); }
+    }
+
+    private void finishBuild() {
+        AutoBuilderMod.msg("§a§lBuild finished! §7Spent $" + AuctionBuyer.fmt(buyer.spent));
+        phase = Phase.IDLE;
+        if (hidden && cfg.sealTunnel && !tunnel.broken.isEmpty()) beginSeal();
+    }
+
+    // ---------- entities (minecarts, armor stands, item frames) ----------
+    private int entIndex, entTries;
+
+    private void tickEntities() {
+        if (entIndex >= data.entities.size()) { finishBuild(); return; }
+        SchematicData.EntitySpot e = data.entities.get(entIndex);
+        Vec3d at = new Vec3d(origin.getX(), origin.getY(), origin.getZ()).add(e.rel());
+        if (SchematicData.entityPresent(mc.world, at, e.type()) || entTries > 5) {
+            if (entTries > 5) AutoBuilderMod.msg("§eCouldn't place " + e.item().getName().getString() + " at " + BlockPos.ofFloored(at).toShortString());
+            entIndex++; entTries = 0; walking = false; return;
+        }
+        BlockPos bp = BlockPos.ofFloored(at);
+        if (!walkTo(bp)) return;
+        if (!holdItem(e.item())) {
+            AutoBuilderMod.msg("§eNo " + e.item().getName().getString() + " in inventory, skipping.");
+            entIndex++; return;
+        }
+        BlockHitResult hit;
+        String path = net.minecraft.registry.Registries.ENTITY_TYPE.getId(e.type()).getPath();
+        if (path.endsWith("minecart")) {
+            BlockPos rail = mc.world.getBlockState(bp).isIn(net.minecraft.registry.tag.BlockTags.RAILS) ? bp : bp.down();
+            hit = new BlockHitResult(Vec3d.ofCenter(rail), Direction.UP, rail, false);
+        } else if (path.contains("item_frame")) {
+            Direction f = e.facing();
+            BlockPos wall = bp.offset(f.getOpposite());
+            hit = new BlockHitResult(Vec3d.ofCenter(wall).add(Vec3d.of(f.getVector()).multiply(0.5)), f, wall, false);
+        } else { // armor stand: on top of the block below, at the exact spot
+            BlockPos below = BlockPos.ofFloored(at.x, at.y - 0.01, at.z).down();
+            if (mc.world.getBlockState(BlockPos.ofFloored(at)).isAir()) below = BlockPos.ofFloored(at).down();
+            hit = new BlockHitResult(new Vec3d(at.x, below.getY() + 1, at.z), Direction.UP, below, false);
+        }
+        mc.player.setSneaking(false);
+        mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND, hit);
+        mc.player.swingHand(Hand.MAIN_HAND);
+        entTries++;
+        wait = 10;
+    }
+
+    /** Puts the item in the main hand (swaps it into the current hotbar slot if needed). */
+    private boolean holdItem(Item item) {
+        var inv = mc.player.getInventory();
+        for (int i = 0; i < 9; i++) if (inv.getStack(i).isOf(item)) { inv.selectedSlot = i; return true; }
+        for (int i = 9; i < 36; i++) if (inv.getStack(i).isOf(item)) {
+            var h = mc.player.playerScreenHandler;
+            mc.interactionManager.clickSlot(h.syncId, i, inv.selectedSlot, net.minecraft.screen.slot.SlotActionType.SWAP, mc.player);
+            return true;
+        }
+        return false;
     }
 
     private void nextFix() { fixIndex++; fixClicksLeft = -1; walking = false; }

@@ -48,6 +48,9 @@ public class SpotFinder {
         };
     }
 
+    /** True once we've started digging (before that, a nearby player just means /rtp again). */
+    public boolean isDigging() { return step == Step.DIG || step == Step.CHECK_AREA || step == Step.SHIFT; }
+
     public boolean isActive() { return step != Step.IDLE; }
 
     /** size = schematic width/height/length. onFound gets the build corner. */

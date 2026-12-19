@@ -27,6 +27,11 @@ public class SchematicData {
     public final Map<BlockPos, String[]> signs = new HashMap<>();
     /** Relative pos -> crafter slots (0-8) that should be disabled. */
     public final Map<BlockPos, Set<Integer>> crafters = new HashMap<>();
+    /** Minecarts, armor stands, item frames to place after the blocks. */
+    public final List<EntitySpot> entities = new ArrayList<>();
+
+    public record EntitySpot(net.minecraft.util.math.Vec3d rel, net.minecraft.entity.EntityType<?> type, Item item, net.minecraft.util.math.Direction facing) {}
+
     /** Relative positions of repeaters, comparators, note blocks, levers. */
     public final List<BlockPos> fixups = new ArrayList<>();
 
@@ -93,6 +98,10 @@ public class SchematicData {
                     if (world.getBlockState(p).getBlock() == want.getBlock()) continue;
                     need.merge(it, countFor(want), Integer::sum);
                 }
+        for (EntitySpot e : entities) {
+            var at = new net.minecraft.util.math.Vec3d(origin.getX(), origin.getY(), origin.getZ()).add(e.rel());
+            if (!entityPresent(world, at, e.type())) need.merge(e.item(), 1, Integer::sum);
+        }
         return need;
     }
 
@@ -144,8 +153,11 @@ public class SchematicData {
         for (String key : regions.getKeys()) {
             NbtCompound r = Nbt.comp(regions, key);
             NbtList tes = Nbt.list(r, "TileEntities");
-            if (tes == null) continue;
+            if (tes == null) tes = new NbtList();
             int[] m = mins.get(key);
+            NbtList ents = Nbt.list(r, "Entities");
+            if (ents != null) for (int i = 0; i < ents.size(); i++)
+                if (ents.get(i) instanceof NbtCompound e) addEntity(m[0] - gx, m[1] - gy, m[2] - gz, e);
             for (int i = 0; i < tes.size(); i++) {
                 if (!(tes.get(i) instanceof NbtCompound te)) continue;
                 BlockPos rel = new BlockPos(m[0] - gx + Nbt.i(te, "x"), m[1] - gy + Nbt.i(te, "y"), m[2] - gz + Nbt.i(te, "z"));
@@ -158,6 +170,22 @@ public class SchematicData {
         NbtCompound s = Nbt.comp(root, "Schematic") != null ? Nbt.comp(root, "Schematic") : root; // v3 vs v2
         NbtList tes = Nbt.list(Nbt.comp(s, "Blocks"), "BlockEntities");                       // v3
         if (tes == null) tes = Nbt.list(s, "BlockEntities");                                    // v2
+        NbtList ents = Nbt.list(s, "Entities");
+        if (ents != null) {
+            // v2 entity positions are world-relative to the paste offset; v3 to the schematic origin.
+            int[] off = Nbt.comp(root, "Schematic") == null ? Nbt.ints(s, "Offset") : null;
+            for (int i = 0; i < ents.size(); i++) {
+                if (!(ents.get(i) instanceof NbtCompound e)) continue;
+                NbtCompound data = Nbt.comp(e, "Data") != null ? Nbt.comp(e, "Data") : e;
+                if (Nbt.str(data, "id") == null && Nbt.str(e, "Id") != null) data.putString("id", Nbt.str(e, "Id"));
+                if (Nbt.list(data, "Pos") == null && Nbt.list(e, "Pos") != null) data.put("Pos", Nbt.list(e, "Pos"));
+                // Use the offset only if the raw position isn't already inside the schematic.
+                NbtList ps = Nbt.list(data, "Pos");
+                boolean inside = ps != null && ps.size() >= 3 && insideBounds(ps);
+                if (!inside && off != null && off.length == 3) addEntity(-off[0], -off[1], -off[2], data);
+                else addEntity(0, 0, 0, data);
+            }
+        }
         if (tes == null) return;
         for (int i = 0; i < tes.size(); i++) {
             if (!(tes.get(i) instanceof NbtCompound te)) continue;
@@ -166,6 +194,44 @@ public class SchematicData {
             NbtCompound data = Nbt.comp(te, "Data") != null ? Nbt.comp(te, "Data") : te;
             addBlockEntity(new BlockPos(p[0], p[1], p[2]), data);
         }
+    }
+
+    private boolean insideBounds(NbtList ps) {
+        double[] d = new double[3];
+        for (int i = 0; i < 3; i++) d[i] = ps.get(i) instanceof AbstractNbtNumber n ? n.doubleValue() : -1;
+        return d[0] >= -1 && d[1] >= -1 && d[2] >= -1
+                && d[0] <= schematic.widthX() + 1 && d[1] <= schematic.heightY() + 1 && d[2] <= schematic.lengthZ() + 1;
+    }
+
+    private void addEntity(double ox, double oy, double oz, NbtCompound e) {
+        String id = Nbt.str(e, "id");
+        if (id == null) id = Nbt.str(e, "Id");
+        NbtList pos = Nbt.list(e, "Pos");
+        if (id == null || pos == null || pos.size() < 3) return;
+        var type = net.minecraft.entity.EntityType.get(id).orElse(null);
+        if (type == null) return;
+        Item item = switch (net.minecraft.registry.Registries.ENTITY_TYPE.getId(type).getPath()) {
+            case "minecart" -> Items.MINECART;
+            case "chest_minecart" -> Items.CHEST_MINECART;
+            case "hopper_minecart" -> Items.HOPPER_MINECART;
+            case "tnt_minecart" -> Items.TNT_MINECART;
+            case "furnace_minecart" -> Items.FURNACE_MINECART;
+            case "armor_stand" -> Items.ARMOR_STAND;
+            case "item_frame" -> Items.ITEM_FRAME;
+            case "glow_item_frame" -> Items.GLOW_ITEM_FRAME;
+            default -> null;
+        };
+        if (item == null) return;
+        double[] d = new double[3];
+        for (int i = 0; i < 3; i++) d[i] = pos.get(i) instanceof AbstractNbtNumber n ? n.doubleValue() : 0;
+        var facing = net.minecraft.util.math.Direction.byId(Nbt.i(e, "Facing"));
+        entities.add(new EntitySpot(new net.minecraft.util.math.Vec3d(d[0] + ox, d[1] + oy, d[2] + oz), type, item, facing));
+    }
+
+    /** Is the entity already there in the world? */
+    public static boolean entityPresent(World world, net.minecraft.util.math.Vec3d at, net.minecraft.entity.EntityType<?> type) {
+        var box = new net.minecraft.util.math.Box(at, at).expand(0.8);
+        return !world.getOtherEntities(null, box, en -> en.getType() == type).isEmpty();
     }
 
     private void addBlockEntity(BlockPos rel, NbtCompound te) {

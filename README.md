@@ -38,6 +38,7 @@ Put schematics (.litematic / .schem / .schematic) in `.minecraft/schematics/` (i
 | `/autobuild cap <price>` | Max $ per single item (0 = off) |
 | `/autobuild budget <total>` | Max $ per build (0 = off) |
 | `/autobuild signtext a\|b\|c\|d` | Text for the next sign you place by hand |
+| (auto) | Places minecarts (all kinds) on rails, armor stands, item frames from the schematic |
 | (auto) | Sets repeater delay, comparator mode, note pitch, levers, crafter slots, sign text |
 | `/autobuild hide` | /rtp, dig down to Y -50, check for solid rock, then build (or `hide <y>`) |
 | `/autobuild guard on/off` | Auto totem (buys one if out), pearl away + eat when low, leave if a player comes near during a job |

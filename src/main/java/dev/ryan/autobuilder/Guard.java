@@ -33,6 +33,7 @@ public class Guard {
     private int eatTicks, prevSlot = -1, pearlCooldown, totemRetry, wait;
     private Item eating;
     private boolean registered;
+    private int playerCheck;
     private final Map<Item, Integer> retry = new java.util.HashMap<>();
     private Item buying;
     private int repairSlot = -1, repairTicks, repairCmdCooldown;
@@ -62,7 +63,8 @@ public class Guard {
         if (totemRetry > 0) totemRetry--;
 
         // 1. Player nearby during a job -> leave.
-        if (cfg.leaveOnPlayer && job.isRunning()) {
+        if (cfg.leaveOnPlayer && job.isRunning() && ++playerCheck >= 20) {   // once a second
+            playerCheck = 0;
             PlayerEntity p = nearbyPlayer();
             if (p != null) {
                 String name = p.getName().getString();
