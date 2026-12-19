@@ -15,7 +15,7 @@ public class Config {
     /** How many /ah pages to compare before buying. */
     public int pagesToScan = 5;
     /** Bumped when defaults change so old config files get the new values. */
-    public int configVersion = 2;
+    public int configVersion;
     /** Ticks to wait between GUI actions (20 ticks = 1s). */
     public int actionDelayTicks = 8;
     /** Command used to random-teleport (no slash). */
@@ -108,6 +108,7 @@ public class Config {
             }
         } catch (Exception ignored) {}
         Config c = new Config();
+        c.configVersion = 2;
         c.save();
         return c;
     }
