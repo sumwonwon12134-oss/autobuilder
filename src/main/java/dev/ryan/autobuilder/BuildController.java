@@ -64,7 +64,7 @@ public class BuildController {
             }
             int x = scanIdx % sc.widthX(), z = (scanIdx / sc.widthX()) % sc.lengthZ(), y = scanIdx / (sc.widthX() * sc.lengthZ());
             scanIdx++;
-            BlockState want = sc.getDirect(x, y, z);
+            BlockState want = SchematicData.get(sc, x, y, z);
             if (want == null || want.isAir()) continue;
             scanTotal++;
             p.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
@@ -437,7 +437,8 @@ public class BuildController {
         }
         BlockPos rel = data.fixups.get(fixIndex);
         BlockPos pos = origin.add(rel);
-        BlockState want = data.schematic.getDirect(rel.getX(), rel.getY(), rel.getZ());
+        BlockState want = data.get(rel.getX(), rel.getY(), rel.getZ());
+        if (want == null) { nextFix(); return; }
         BlockState have = mc.world.getBlockState(pos);
 
         if (have.getBlock() != want.getBlock()) { nextFix(); return; }

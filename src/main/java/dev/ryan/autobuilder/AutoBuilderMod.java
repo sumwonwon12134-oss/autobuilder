@@ -62,6 +62,12 @@ public class AutoBuilderMod implements ClientModInitializer {
                 if (!GUARD.busy()) CONTROLLER.tick();
             }
             catch (NoClassDefFoundError e) { msg("§cBaritone (API jar) isn't installed."); CONTROLLER.phase = BuildController.Phase.IDLE; }
+            catch (RuntimeException e) {
+                // Never take the game down: report, stop the job, keep playing.
+                msg("§cAutoBuilder hit an error and stopped: " + e);
+                e.printStackTrace();
+                try { CONTROLLER.stop(); GUARD.stopTasks(); } catch (RuntimeException ignored) {}
+            }
         });
 
         ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> {

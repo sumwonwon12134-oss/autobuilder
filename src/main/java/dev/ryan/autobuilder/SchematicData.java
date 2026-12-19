@@ -54,7 +54,7 @@ public class SchematicData {
         for (int x = 0; x < s.widthX(); x++)
             for (int y = 0; y < s.heightY(); y++)
                 for (int z = 0; z < s.lengthZ(); z++) {
-                    BlockState st = s.getDirect(x, y, z);
+                    BlockState st = get(s, x, y, z);
                     if (st == null) continue;
                     Block b = st.getBlock();
                     if (b instanceof HopperBlock || b instanceof CrafterBlock) d.containers.add(new BlockPos(x, y, z));
@@ -71,6 +71,16 @@ public class SchematicData {
         return d;
     }
 
+    /**
+     * Safe block lookup. Multi-region litematics have gaps that belong to no region; Baritone
+     * throws for those, so treat them as "nothing here".
+     */
+    public static BlockState get(IStaticSchematic s, int x, int y, int z) {
+        try { return s.getDirect(x, y, z); }
+        catch (RuntimeException e) { return null; }
+    }
+    public BlockState get(int x, int y, int z) { return get(schematic, x, y, z); }
+
     // ---------- water ----------
 
     /** A still water source, or a block that should be waterlogged. */
@@ -84,11 +94,14 @@ public class SchematicData {
         IStaticSchematic s = schematic;
         return new baritone.api.schematic.ISchematic() {
             @Override public boolean inSchematic(int x, int y, int z, BlockState current) {
-                BlockState w = s.getDirect(x, y, z);
-                return s.inSchematic(x, y, z, current) && !(w != null && w.getBlock() == Blocks.WATER);
+                BlockState w = get(s, x, y, z);
+                if (w == null) return false;                       // gap between regions
+                try { if (!s.inSchematic(x, y, z, current)) return false; } catch (RuntimeException e) { return false; }
+                return w.getBlock() != Blocks.WATER;
             }
             @Override public BlockState desiredState(int x, int y, int z, BlockState current, List<BlockState> approx) {
-                return s.desiredState(x, y, z, current, approx);
+                try { return s.desiredState(x, y, z, current, approx); }
+                catch (RuntimeException e) { return current; }
             }
             @Override public int widthX() { return s.widthX(); }
             @Override public int heightY() { return s.heightY(); }
@@ -124,7 +137,7 @@ public class SchematicData {
         for (int y = 0; y < schematic.heightY(); y++)
             for (int x = 0; x < schematic.widthX(); x++)
                 for (int z = 0; z < schematic.lengthZ(); z++) {
-                    BlockState want = schematic.getDirect(x, y, z);
+                    BlockState want = get(x, y, z);
                     if (want == null || itemFor(want) == null) continue;
                     p.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
                     if (world.getBlockState(p).getBlock() != want.getBlock()) return y;
@@ -140,7 +153,7 @@ public class SchematicData {
             for (int y = 0; y < schematic.heightY(); y++)
                 for (int z = 0; z < schematic.lengthZ(); z++) {
                     if (layer >= 0 && y != layer) continue;
-                    BlockState want = schematic.getDirect(x, y, z);
+                    BlockState want = get(x, y, z);
                     if (want == null) continue;
                     Item it = itemFor(want);
                     if (it == null) continue;
@@ -163,7 +176,7 @@ public class SchematicData {
         for (int x = 0; x < schematic.widthX(); x++)
             for (int y = 0; y < schematic.heightY(); y++)
                 for (int z = 0; z < schematic.lengthZ(); z++) {
-                    BlockState want = schematic.getDirect(x, y, z);
+                    BlockState want = get(x, y, z);
                     if (want == null || want.isAir()) continue;
                     total++;
                     p.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
