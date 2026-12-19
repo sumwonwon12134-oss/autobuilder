@@ -162,6 +162,7 @@ public class BuildController {
         BlockState have = mc.world.getBlockState(pos);
 
         if (have.getBlock() != want.getBlock()) { nextFix(); return; }
+        if (want.getBlock() instanceof CrafterBlock) { tickCrafter(pos, rel); return; }
         if (fixClicksLeft < 0) fixClicksLeft = clicksNeeded(want, have);
         if (fixClicksLeft == 0) { nextFix(); return; }
 
@@ -179,6 +180,45 @@ public class BuildController {
         mc.player.swingHand(Hand.MAIN_HAND);
         fixClicksLeft--;
         wait = 4;
+    }
+
+    private boolean walkTo(BlockPos pos) {
+        if (mc.player.getEyePos().squaredDistanceTo(Vec3d.ofCenter(pos)) <= 16) {
+            if (walking) { baritone().getPathingBehavior().cancelEverything(); walking = false; }
+            return true;
+        }
+        var goals = baritone().getCustomGoalProcess();
+        if (!walking) { goals.setGoalAndPath(new GoalNear(pos, 2)); walking = true; wait = 5; }
+        else if (!goals.isActive()) { AutoBuilderMod.msg("§eCan't reach " + pos.toShortString()); nextFix(); }
+        return false;
+    }
+
+    /** Opens the crafter and turns grid slots on/off to match the schematic. */
+    private void tickCrafter(BlockPos pos, BlockPos rel) {
+        Set<Integer> want = data.crafters.getOrDefault(rel, Set.of());
+        if (mc.player.currentScreenHandler instanceof net.minecraft.screen.CrafterScreenHandler h) {
+            for (int i = 0; i < 9; i++) {
+                boolean shouldDisable = want.contains(i);
+                // Only empty slots can be toggled.
+                if (h.isSlotDisabled(i) != shouldDisable && h.getSlot(i).getStack().isEmpty()) {
+                    h.setSlotEnabled(i, !shouldDisable);
+                    mc.interactionManager.slotChangedState(i, h.syncId, !shouldDisable);
+                    wait = 2;
+                    return;                                   // one slot per tick
+                }
+            }
+            mc.player.closeHandledScreen();
+            nextFix(); wait = 4;
+            return;
+        }
+        if (want.isEmpty()) { nextFix(); return; }            // new crafters start with every slot on
+        if (!walkTo(pos)) return;
+        if (fixClicksLeft < 0) {                               // open it once
+            mc.player.setSneaking(false);
+            mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND,
+                    new BlockHitResult(Vec3d.ofCenter(pos), Direction.UP, pos, false));
+            fixClicksLeft = 40;                                // ticks to wait for the menu
+        } else if (--fixClicksLeft <= 0) { AutoBuilderMod.msg("§eCrafter at " + pos.toShortString() + " didn't open"); nextFix(); }
     }
 
     private void nextFix() { fixIndex++; fixClicksLeft = -1; walking = false; }

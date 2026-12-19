@@ -25,6 +25,8 @@ public class SchematicData {
     public final IStaticSchematic schematic;
     /** Relative pos -> 4 lines of front text. */
     public final Map<BlockPos, String[]> signs = new HashMap<>();
+    /** Relative pos -> crafter slots (0-8) that should be disabled. */
+    public final Map<BlockPos, Set<Integer>> crafters = new HashMap<>();
     /** Relative positions of repeaters, comparators, note blocks, levers. */
     public final List<BlockPos> fixups = new ArrayList<>();
 
@@ -47,7 +49,7 @@ public class SchematicData {
                     if (st == null) continue;
                     Block b = st.getBlock();
                     if (b instanceof RepeaterBlock || b instanceof ComparatorBlock
-                            || b instanceof NoteBlock || b instanceof LeverBlock)
+                            || b instanceof NoteBlock || b instanceof LeverBlock || b instanceof CrafterBlock)
                         d.fixups.add(new BlockPos(x, y, z));
                 }
 
@@ -131,7 +133,7 @@ public class SchematicData {
             for (int i = 0; i < tes.size(); i++) {
                 if (!(tes.get(i) instanceof NbtCompound te)) continue;
                 BlockPos rel = new BlockPos(m[0] - gx + Nbt.i(te, "x"), m[1] - gy + Nbt.i(te, "y"), m[2] - gz + Nbt.i(te, "z"));
-                addSign(rel, te);
+                addBlockEntity(rel, te);
             }
         }
     }
@@ -146,8 +148,19 @@ public class SchematicData {
             int[] p = Nbt.ints(te, "Pos");
             if (p == null || p.length < 3) continue;
             NbtCompound data = Nbt.comp(te, "Data") != null ? Nbt.comp(te, "Data") : te;
-            addSign(new BlockPos(p[0], p[1], p[2]), data);
+            addBlockEntity(new BlockPos(p[0], p[1], p[2]), data);
         }
+    }
+
+    private void addBlockEntity(BlockPos rel, NbtCompound te) {
+        int[] disabled = Nbt.ints(te, "disabled_slots");
+        if (disabled != null && disabled.length > 0) {
+            Set<Integer> set = new HashSet<>();
+            for (int i : disabled) if (i >= 0 && i < 9) set.add(i);
+            crafters.put(rel, set);
+            return;
+        }
+        addSign(rel, te);
     }
 
     private void addSign(BlockPos rel, NbtCompound te) {
