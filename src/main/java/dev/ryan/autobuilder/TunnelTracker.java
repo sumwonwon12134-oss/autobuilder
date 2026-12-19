@@ -39,9 +39,15 @@ public class TunnelTracker {
                     BlockState now = mc.world.getBlockState(p);
                     BlockPos key = p.toImmutable();
                     BlockState before = seen.put(key, now);
-                    if (before == null || !now.isAir()) continue;
-                    if (before.isAir() || !before.getFluidState().isEmpty()) continue;
+                    if (before == null || before == now) continue;
                     if (exclude != null && exclude.contains(key)) continue;
+                    // Temporary glass placed where there was air/water -> remember to remove it.
+                    if (now.isOf(Blocks.GLASS) && !before.isOf(Blocks.GLASS)) {
+                        broken.putIfAbsent(key, before.getFluidState().isEmpty() ? before : Blocks.AIR.getDefaultState());
+                        continue;
+                    }
+                    if (!now.isAir()) continue;
+                    if (before.isAir() || !before.getFluidState().isEmpty()) continue;
                     broken.putIfAbsent(key, before);
                 }
         if (seen.size() > 200_000) seen.clear();
@@ -49,12 +55,13 @@ public class TunnelTracker {
 
     /** What to put back: same block, but ores become plain stone/deepslate and loose stuff becomes dirt. */
     public static BlockState refill(BlockState original) {
+        if (original.isAir()) return Blocks.AIR.getDefaultState();   // was empty: just remove our glass
         String id = Registries.BLOCK.getId(original.getBlock()).getPath();
         if (id.contains("ore") || id.equals("spawner") || id.contains("infested")) {
             return id.contains("deepslate") ? Blocks.DEEPSLATE.getDefaultState() : Blocks.STONE.getDefaultState();
         }
         if (original.isOf(Blocks.SHORT_GRASS) || original.isOf(Blocks.TALL_GRASS) || !original.isOpaqueFullCube())
-            return null; // plants, torches etc. — not worth restoring
+            return Blocks.AIR.getDefaultState(); // plants, torches etc.: leave the spot empty
         return original.getBlock().getDefaultState();
     }
 

@@ -45,7 +45,7 @@ Put schematics (.litematic / .schem / .schematic) in `.minecraft/schematics/` (i
 | `/autobuild friend <name>` | Add/remove a player who won't make you leave |
 | (auto) | Hidden builds: /sethome base, then puts back every block dug for the tunnel |
 | (auto) | Buys golden carrots when under 16; repairs tools under 20% (XP bottles if Mending, else buys a new one) |
-| (auto) | Buys 64 cobblestone as temporary blocks (pillar/bridge/block lava); sells leftover bought blocks + dug-up stone/dirt with /sell when done |
+| (auto) | Buys 64 glass as temporary blocks (breaks by hand, drops nothing) and removes any it left behind; empties every hopper and crafter after building; sells leftover bought blocks + dug-up stone/dirt with /sell when done |
 | `/autobuild stop` | Stop everything |
 
 Settings file: `config/autobuilder.json` (pages to scan, click delay, slot numbers).

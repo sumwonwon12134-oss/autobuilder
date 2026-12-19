@@ -20,7 +20,7 @@ import java.util.*;
 
 /** Runs the whole job: buy -> build (Baritone clears + places) -> buy more if it runs out -> redstone fixups. */
 public class BuildController {
-    public enum Phase { IDLE, PREP_BUY, BUY, BUILD, FIXUP, ENTITIES, SEAL_BUY, SEAL, SELL }
+    public enum Phase { IDLE, PREP_BUY, BUY, BUILD, CLEAN, FIXUP, ENTITIES, SEAL_BUY, SEAL, SELL }
 
     private final MinecraftClient mc = MinecraftClient.getInstance();
     private final Config cfg;
@@ -65,9 +65,10 @@ public class BuildController {
             case BUY -> buyOnlyMode ? "Buying: " + buyer.status() : "Buying from /ah: " + buyer.status();
             case BUILD -> "Building";
             case FIXUP -> "Setting redstone/crafters " + fixIndex + "/" + data.fixups.size();
+            case CLEAN -> "Emptying hoppers/crafters " + cleanIndex + "/" + data.containers.size();
             case ENTITIES -> "Placing entities " + entIndex + "/" + data.entities.size();
             case SEAL_BUY -> "Buying blocks to seal tunnel: " + buyer.status();
-            case SEAL -> "Sealing tunnel (" + sealBlocks.size() + " blocks)";
+            case SEAL -> (hidden && cfg.sealTunnel ? "Sealing tunnel (" : "Removing temp glass (") + sealBlocks.size() + " blocks)";
             case PREP_BUY -> "Buying temporary blocks: " + buyer.status();
             case SELL -> "Selling leftovers (/sell round " + sellRound + ")";
             default -> data == null ? "No schematic loaded" : "Idle";
@@ -92,7 +93,7 @@ public class BuildController {
         int shortTemp = cfg.tempBlocks - throwawayCount();
         if (shortTemp > 0) {
             AutoBuilderMod.msg("§7Buying " + shortTemp + " temporary blocks first...");
-            buyer.start(Map.of(Items.COBBLESTONE, shortTemp));
+            buyer.start(Map.of(Items.GLASS, shortTemp));
             phase = Phase.PREP_BUY;
         } else startFinder();
     }
@@ -103,7 +104,8 @@ public class BuildController {
         finder.start(s.widthX(), s.heightY(), s.lengthZ(), corner -> { hiddenStart = true; start(corner); });
     }
 
-    private static final List<Item> THROWAWAY = List.of(Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.DIRT, Items.NETHERRACK, Items.STONE);
+    /** Temporary blocks: glass breaks by hand and drops nothing, so nothing ends up in hoppers. */
+    private static final List<Item> THROWAWAY = List.of(Items.GLASS);
 
     private int throwawayCount() {
         int n = 0;
@@ -177,7 +179,7 @@ public class BuildController {
     // ---------- tick ----------
 
     public void tick() {
-        if (finder.isActive() || phase == Phase.BUY || phase == Phase.BUILD || phase == Phase.FIXUP || phase == Phase.ENTITIES) tunnel.tick();
+        if (finder.isActive() || phase == Phase.BUY || phase == Phase.BUILD || phase == Phase.CLEAN || phase == Phase.FIXUP || phase == Phase.ENTITIES) tunnel.tick();
         if (finder.isActive()) { finder.tick(); return; }
         if (phase == Phase.IDLE || mc.player == null || mc.world == null) return;
         if (wait > 0) { wait--; return; }
@@ -206,10 +208,11 @@ public class BuildController {
                     }
                     startBuying();
                 } else if (!b.isActive()) {
-                    AutoBuilderMod.msg("§aBlocks placed. Setting redstone/note blocks...");
-                    phase = Phase.FIXUP; fixIndex = 0; fixClicksLeft = -1; walking = false;
+                    AutoBuilderMod.msg("§aBlocks placed. Emptying hoppers/crafters, then setting redstone...");
+                    phase = Phase.CLEAN; cleanIndex = 0; cleanTicks = -1; walking = false;
                 } else wait = 20;
             }
+            case CLEAN -> tickClean();
             case FIXUP -> tickFixup();
             case ENTITIES -> tickEntities();
             case SEAL_BUY -> {
@@ -223,8 +226,10 @@ public class BuildController {
                     sealShort().forEach((it, n) -> AutoBuilderMod.msg(" §f" + it.getName().getString() + " §7x" + n));
                     phase = Phase.IDLE;
                 } else if (!b.isActive()) {
-                    AutoBuilderMod.msg("§a§lTunnel sealed. §7" + sealBlocks.size() + " blocks put back. Base: "
-                            + origin.toShortString() + (cfg.homeName.isEmpty() ? "" : " (/home " + cfg.homeName + ")"));
+                    if (hidden && cfg.sealTunnel)
+                        AutoBuilderMod.msg("§a§lTunnel sealed. §7" + sealBlocks.size() + " blocks put back. Base: "
+                                + origin.toShortString() + (cfg.homeName.isEmpty() ? "" : " (/home " + cfg.homeName + ")"));
+                    else AutoBuilderMod.msg("§aTemporary glass removed.");
                     set(BaritoneAPI.getSettings(), "acceptablethrowawayitems", new ArrayList<>(THROWAWAY));
                     afterJob();
                 } else wait = 20;
@@ -307,21 +312,25 @@ public class BuildController {
             if (short_ > 0) out.put(it, short_);
         });
         int shortTemp = cfg.tempBlocks - throwawayCount();
-        if (shortTemp > 0) out.merge(Items.COBBLESTONE, shortTemp, Integer::sum);
+        if (shortTemp > 0) out.merge(Items.GLASS, shortTemp, Integer::sum);
         return out;
     }
 
     // ---------- tunnel sealing ----------
 
-    private void beginSeal() {
-        if (!cfg.homeName.isEmpty()) mc.player.networkHandler.sendChatCommand("sethome " + cfg.homeName);
+    /** fullSeal = put back the whole tunnel; otherwise only remove leftover temporary glass. */
+    private void beginSeal(boolean fullSeal) {
         sealBlocks = new LinkedHashMap<>();
         tunnel.broken.forEach((pos, st) -> {
-            BlockState r = TunnelTracker.refill(st);
-            if (r != null && r.getBlock().asItem() != net.minecraft.item.Items.AIR) sealBlocks.put(pos, r);
+            boolean ourGlass = mc.world.getBlockState(pos).isOf(net.minecraft.block.Blocks.GLASS);
+            if (!fullSeal && !ourGlass) return;
+            BlockState r = fullSeal ? TunnelTracker.refill(st) : st;
+            if (r != null) sealBlocks.put(pos, r);
         });
         if (sealBlocks.isEmpty()) return;
-        AutoBuilderMod.msg("§7Sealing the tunnel: " + sealBlocks.size() + " blocks to put back.");
+        if (fullSeal && !cfg.homeName.isEmpty()) mc.player.networkHandler.sendChatCommand("sethome " + cfg.homeName);
+        AutoBuilderMod.msg(fullSeal ? "§7Sealing the tunnel: " + sealBlocks.size() + " blocks to put back."
+                : "§7Removing " + sealBlocks.size() + " temporary glass blocks.");
         buyer.start(sealShort());
         phase = Phase.SEAL_BUY;
     }
@@ -330,6 +339,7 @@ public class BuildController {
     private Map<Item, Integer> sealShort() {
         Map<Item, Integer> need = new LinkedHashMap<>();
         sealBlocks.forEach((pos, st) -> {
+            if (st.isAir()) return;
             if (mc.world.getBlockState(pos).getBlock() != st.getBlock()) need.merge(st.getBlock().asItem(), 1, Integer::sum);
         });
         need.replaceAll((it, n) -> n - mc.player.getInventory().count(it));
@@ -340,9 +350,10 @@ public class BuildController {
     private void startSealBuild() {
         // Anything we couldn't buy: use a look-alike that's in the inventory.
         Map<Item, Integer> left = new HashMap<>();
-        for (BlockState st : sealBlocks.values()) left.putIfAbsent(st.getBlock().asItem(), 0);
+        for (BlockState st : sealBlocks.values()) if (!st.isAir()) left.putIfAbsent(st.getBlock().asItem(), 0);
         left.replaceAll((it, z) -> mc.player.getInventory().count(it));
         for (var e : sealBlocks.entrySet()) {
+            if (e.getValue().isAir()) continue;
             Item it = e.getValue().getBlock().asItem();
             if (left.merge(it, -1, Integer::sum) >= 0) continue;
             for (Item alt : TunnelTracker.fallbacks(it)) {
@@ -355,7 +366,8 @@ public class BuildController {
             }
         }
         List<Item> fill = new ArrayList<>();
-        for (BlockState st : sealBlocks.values()) if (!fill.contains(st.getBlock().asItem())) fill.add(st.getBlock().asItem());
+        for (BlockState st : sealBlocks.values()) if (!st.isAir() && !fill.contains(st.getBlock().asItem())) fill.add(st.getBlock().asItem());
+        if (fill.isEmpty()) fill.add(Items.GLASS);
         set(BaritoneAPI.getSettings(), "acceptablethrowawayitems", fill); // pillar up with the same blocks
         var seal = new TunnelTracker.SealSchematic(sealBlocks);
         builder().build("seal", seal, seal.min);
@@ -439,10 +451,52 @@ public class BuildController {
         } else if (--fixClicksLeft <= 0) { AutoBuilderMod.msg("§eCrafter at " + pos.toShortString() + " didn't open"); nextFix(); }
     }
 
+    // ---------- empty hoppers & crafters ----------
+    private int cleanIndex, cleanTicks, cleanPasses;
+
+    private void tickClean() {
+        if (cleanIndex >= data.containers.size()) {
+            phase = Phase.FIXUP; fixIndex = 0; fixClicksLeft = -1; walking = false;
+            return;
+        }
+        BlockPos pos = origin.add(data.containers.get(cleanIndex));
+        var blk = mc.world.getBlockState(pos).getBlock();
+        if (!(blk instanceof HopperBlock) && !(blk instanceof CrafterBlock)) { nextClean(); return; }
+
+        var h = mc.player.currentScreenHandler;
+        int size = h instanceof net.minecraft.screen.HopperScreenHandler ? 5
+                : h instanceof net.minecraft.screen.CrafterScreenHandler ? 9 : 0;
+        if (size > 0) {
+            boolean any = false;
+            for (int s = 0; s < size; s++) {
+                if (h.getSlot(s).getStack().isEmpty()) continue;
+                any = true;
+                if (mc.player.getInventory().getEmptySlot() == -1) {
+                    AutoBuilderMod.msg("§eInventory full, can't empty " + pos.toShortString());
+                    break;
+                }
+                mc.interactionManager.clickSlot(h.syncId, s, 0, net.minecraft.screen.slot.SlotActionType.QUICK_MOVE, mc.player);
+            }
+            if (any && ++cleanPasses < 4) { wait = 6; return; }   // look again after the server updates
+            mc.player.closeHandledScreen();
+            nextClean(); wait = 4;
+            return;
+        }
+        if (!walkTo(pos)) return;
+        if (cleanTicks < 0) {
+            mc.player.setSneaking(false);
+            mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND,
+                    new BlockHitResult(Vec3d.ofCenter(pos), Direction.UP, pos, false));
+            cleanTicks = 40;
+        } else if (--cleanTicks <= 0) { AutoBuilderMod.msg("§eCouldn't open " + pos.toShortString()); nextClean(); }
+    }
+
+    private void nextClean() { cleanIndex++; cleanTicks = -1; cleanPasses = 0; walking = false; }
+
     private void finishBuild() {
         AutoBuilderMod.msg("§a§lBuild finished! §7Spent $" + AuctionBuyer.fmt(buyer.spent));
         phase = Phase.IDLE;
-        if (hidden && cfg.sealTunnel && !tunnel.broken.isEmpty()) beginSeal();
+        if (!tunnel.broken.isEmpty()) beginSeal(hidden && cfg.sealTunnel);
         if (phase == Phase.IDLE) afterJob();
     }
 

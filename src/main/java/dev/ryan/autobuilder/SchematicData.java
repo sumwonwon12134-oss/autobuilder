@@ -27,6 +27,8 @@ public class SchematicData {
     public final Map<BlockPos, String[]> signs = new HashMap<>();
     /** Relative pos -> crafter slots (0-8) that should be disabled. */
     public final Map<BlockPos, Set<Integer>> crafters = new HashMap<>();
+    /** Hoppers and crafters to empty after the build. */
+    public final List<BlockPos> containers = new ArrayList<>();
     /** Minecarts, armor stands, item frames to place after the blocks. */
     public final List<EntitySpot> entities = new ArrayList<>();
 
@@ -53,6 +55,7 @@ public class SchematicData {
                     BlockState st = s.getDirect(x, y, z);
                     if (st == null) continue;
                     Block b = st.getBlock();
+                    if (b instanceof HopperBlock || b instanceof CrafterBlock) d.containers.add(new BlockPos(x, y, z));
                     if (b instanceof RepeaterBlock || b instanceof ComparatorBlock
                             || b instanceof NoteBlock || b instanceof LeverBlock || b instanceof CrafterBlock)
                         d.fixups.add(new BlockPos(x, y, z));
