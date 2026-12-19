@@ -16,6 +16,23 @@ public class Config {
     public int pagesToScan = 2;
     /** Ticks to wait between GUI actions (20 ticks = 1s). */
     public int actionDelayTicks = 8;
+    /** Command used to random-teleport (no slash). */
+    public String rtpCommand = "rtp";
+    /** If /rtp opens a menu, click the item whose name contains this. */
+    public String rtpMenuChoice = "overworld";
+    /** How many /rtp tries before giving up. */
+    public int rtpAttempts = 6;
+    /** Seconds to wait between /rtp tries (server cooldown). */
+    public int rtpCooldownSeconds = 15;
+    /** Y level to dig down to for hidden builds (bedrock is at -64). */
+    public int hideY = -50;
+    /** Blocks of solid rock required around the build on every side. */
+    public int hideMargin = 4;
+    /** Reject a spot if more than this % of the area around it is cave air. */
+    public int hideMaxAirPercent = 8;
+    /** Leave if another player is within this many blocks. */
+    public int hidePlayerRadius = 150;
+
     /** Bottom-right slot of /ah that goes to the next page. */
     public int nextPageSlot = 53;
     /** Number of listing slots on an /ah page (top 5 rows). */

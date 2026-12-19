@@ -24,6 +24,7 @@ public class BuildController {
     private final MinecraftClient mc = MinecraftClient.getInstance();
     private final Config cfg;
     private final AuctionBuyer buyer;
+    private final SpotFinder finder;
 
     public SchematicData data;
     public BlockPos origin;
@@ -35,6 +36,17 @@ public class BuildController {
     public BuildController(Config cfg) {
         this.cfg = cfg;
         this.buyer = new AuctionBuyer(cfg);
+        this.finder = new SpotFinder(cfg);
+    }
+
+    /** /rtp, dig down, find solid rock, then build there. */
+    public void hide(Integer y) {
+        if (data == null) { AutoBuilderMod.msg("§cLoad a schematic first: /autobuild load <file>"); return; }
+        if (y != null) { cfg.hideY = y; cfg.save(); }
+        applyBaritoneSettings();
+        phase = Phase.IDLE;
+        var s = data.schematic;
+        finder.start(s.widthX(), s.heightY(), s.lengthZ(), this::start);
     }
 
     private IBaritone baritone() { return BaritoneAPI.getProvider().getPrimaryBaritone(); }
@@ -63,6 +75,7 @@ public class BuildController {
 
     public void stop() {
         buyer.stop();
+        finder.stop();
         try { baritone().getPathingBehavior().cancelEverything(); } catch (Throwable ignored) {}
         phase = Phase.IDLE; buyOnlyMode = false;
         AutoBuilderMod.msg("§7Stopped.");
@@ -82,6 +95,7 @@ public class BuildController {
     // ---------- tick ----------
 
     public void tick() {
+        if (finder.isActive()) { finder.tick(); return; }
         if (phase == Phase.IDLE || mc.player == null || mc.world == null) return;
         if (wait > 0) { wait--; return; }
 

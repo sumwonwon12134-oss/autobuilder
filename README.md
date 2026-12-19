@@ -28,6 +28,7 @@ Put schematics (.litematic / .schem / .schematic) in `.minecraft/schematics/` (i
 | `/autobuild cap <price>` | Max $ per single item (0 = off) |
 | `/autobuild budget <total>` | Max $ per build (0 = off) |
 | `/autobuild signtext a\|b\|c\|d` | Text for the next sign you place by hand |
+| `/autobuild hide` | /rtp, dig down to Y -50, check for solid rock, then build (or `hide <y>`) |
 | `/autobuild stop` | Stop everything |
 
 Settings file: `config/autobuilder.json` (pages to scan, click delay, slot numbers).

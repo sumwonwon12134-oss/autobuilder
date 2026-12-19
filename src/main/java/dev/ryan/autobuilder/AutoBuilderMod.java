@@ -50,6 +50,9 @@ public class AutoBuilderMod implements ClientModInitializer {
                                     CONTROLLER.start(new BlockPos(IntegerArgumentType.getInteger(c, "x"),
                                             IntegerArgumentType.getInteger(c, "y"), IntegerArgumentType.getInteger(c, "z")));
                                     return 1; })))))
+                .then(literal("hide").executes(c -> { CONTROLLER.hide(null); return 1; })
+                        .then(argument("y", IntegerArgumentType.integer(-60, 300)).executes(c -> {
+                            CONTROLLER.hide(IntegerArgumentType.getInteger(c, "y")); return 1; })))
                 .then(literal("stop").executes(c -> { CONTROLLER.stop(); return 1; }))
                 .then(literal("materials").executes(c -> { CONTROLLER.printMaterials(); return 1; }))
                 .then(literal("buy").executes(c -> { CONTROLLER.buyOnly(); return 1; }))
