@@ -75,6 +75,11 @@ public class AutoBuildScreen extends Screen {
         toggle(rx + 2 * (bw + 4), y, bw, "Buy totems", cfg.buyTotems, () -> cfg.buyTotems = !cfg.buyTotems);
         toggle(rx + 3 * (bw + 4), y, bw, "Leave on player", cfg.leaveOnPlayer, () -> cfg.leaveOnPlayer = !cfg.leaveOnPlayer);
 
+        y += 24;
+        toggle(rx, y, bw, "Seal tunnel", cfg.sealTunnel, () -> cfg.sealTunnel = !cfg.sealTunnel);
+        toggle(rx + (bw + 4), y, bw, "Buy food", cfg.autoBuyFood, () -> cfg.autoBuyFood = !cfg.autoBuyFood);
+        toggle(rx + 2 * (bw + 4), y, bw, "Auto repair", cfg.autoRepair, () -> cfg.autoRepair = !cfg.autoRepair);
+
         y += 36;  // labels drawn above the fields
         field(rx, y, bw, cfg.maxUnitPrice == 0 ? "" : AuctionBuyer.fmt(cfg.maxUnitPrice), "no cap", v -> cfg.maxUnitPrice = v);
         field(rx + (bw + 4), y, bw, cfg.maxTotalSpend == 0 ? "" : AuctionBuyer.fmt(cfg.maxTotalSpend), "no limit", v -> cfg.maxTotalSpend = v);
@@ -133,11 +138,11 @@ public class AutoBuildScreen extends Screen {
         if (job.origin != null) ctx.drawText(textRenderer, "§7Build corner: §f" + job.origin.toShortString(), rx, 58, 0xFFFFFF, true);
         if (job.spent() > 0) ctx.drawText(textRenderer, "§7Spent: §6$" + AuctionBuyer.fmt(job.spent()), rx, 72, 0xFFFFFF, true);
 
-        int bw = (width - rx - 12 - 12) / 4, y = 56 + 34 + 24 + 36 - 11;
+        int bw = (width - rx - 12 - 12) / 4, y = 56 + 34 + 24 + 24 + 36 - 11;
         String[] labels = {"Max $ per item", "Budget", "Hide at Y", "Danger HP"};
         for (int i = 0; i < 4; i++) ctx.drawText(textRenderer, "§7" + labels[i], rx + i * (bw + 4), y, 0xFFFFFF, false);
 
-        int my = 56 + 34 + 24 + 36 + 26 + 26;
+        int my = 56 + 34 + 24 + 24 + 36 + 26 + 26;
         if (!materials.isEmpty()) {
             ctx.drawText(textRenderer, "§eStill needed §7(have / need)", rx, my, 0xFFFFFF, true);
             int cols = 2, colW = (width - rx - 12) / cols, rows = Math.max(1, (height - my - 16) / 11);

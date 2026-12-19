@@ -19,12 +19,15 @@ import java.util.*;
 
 /** Runs the whole job: buy -> build (Baritone clears + places) -> buy more if it runs out -> redstone fixups. */
 public class BuildController {
-    public enum Phase { IDLE, BUY, BUILD, FIXUP }
+    public enum Phase { IDLE, BUY, BUILD, FIXUP, SEAL_BUY, SEAL }
 
     private final MinecraftClient mc = MinecraftClient.getInstance();
     private final Config cfg;
     private final AuctionBuyer buyer;
     private final SpotFinder finder;
+    public final TunnelTracker tunnel = new TunnelTracker();
+    private boolean hidden;
+    private Map<BlockPos, BlockState> sealBlocks;
 
     public SchematicData data;
     public BlockPos origin;
@@ -39,6 +42,7 @@ public class BuildController {
         this.finder = new SpotFinder(cfg);
     }
 
+    private boolean hiddenStart;
     private int progressTimer;
     private float progress;
     public float fixProgress() { return data == null || data.fixups.isEmpty() ? 1 : fixIndex / (float) data.fixups.size(); }
@@ -60,6 +64,8 @@ public class BuildController {
             case BUY -> buyOnlyMode ? "Buying: " + buyer.status() : "Buying from /ah: " + buyer.status();
             case BUILD -> "Building";
             case FIXUP -> "Setting redstone/crafters " + fixIndex + "/" + data.fixups.size();
+            case SEAL_BUY -> "Buying blocks to seal tunnel: " + buyer.status();
+            case SEAL -> "Sealing tunnel (" + sealBlocks.size() + " blocks)";
             default -> data == null ? "No schematic loaded" : "Idle";
         };
     }
@@ -76,8 +82,10 @@ public class BuildController {
         if (y != null) { cfg.hideY = y; cfg.save(); }
         applyBaritoneSettings();
         phase = Phase.IDLE;
+        tunnel.reset();
+        hidden = true;
         var s = data.schematic;
-        finder.start(s.widthX(), s.heightY(), s.lengthZ(), this::start);
+        finder.start(s.widthX(), s.heightY(), s.lengthZ(), corner -> { hiddenStart = true; start(corner); });
     }
 
     private IBaritone baritone() { return BaritoneAPI.getProvider().getPrimaryBaritone(); }
@@ -88,6 +96,11 @@ public class BuildController {
     public void start(BlockPos at) {
         if (data == null) { AutoBuilderMod.msg("§cLoad a schematic first: /autobuild load <file>"); return; }
         origin = at;
+        if (!finder.isActive() && !hiddenStart) { tunnel.reset(); hidden = false; }
+        hiddenStart = false;
+        var sz = data.schematic;
+        tunnel.setBuildBox(new net.minecraft.util.math.BlockBox(at.getX(), at.getY(), at.getZ(),
+                at.getX() + sz.widthX() - 1, at.getY() + sz.heightY() - 1, at.getZ() + sz.lengthZ() - 1));
         applyBaritoneSettings();
         buyer.spent = 0; buyRounds = 0; buildStarted = false;
         AutoBuilderMod.msg("§aStarting " + data.name + " at " + origin.toShortString());
@@ -138,6 +151,7 @@ public class BuildController {
     // ---------- tick ----------
 
     public void tick() {
+        if (finder.isActive() || phase == Phase.BUY || phase == Phase.BUILD || phase == Phase.FIXUP) tunnel.tick();
         if (finder.isActive()) { finder.tick(); return; }
         if (phase == Phase.IDLE || mc.player == null || mc.world == null) return;
         if (wait > 0) { wait--; return; }
@@ -171,6 +185,22 @@ public class BuildController {
                 } else wait = 20;
             }
             case FIXUP -> tickFixup();
+            case SEAL_BUY -> {
+                buyer.tick();
+                if (buyer.isDone()) startSealBuild();
+            }
+            case SEAL -> {
+                IBuilderProcess b = builder();
+                if (b.isPaused()) {
+                    AutoBuilderMod.msg("§cRan out of blocks to seal the tunnel. Missing:");
+                    sealShort().forEach((it, n) -> AutoBuilderMod.msg(" §f" + it.getName().getString() + " §7x" + n));
+                    phase = Phase.IDLE;
+                } else if (!b.isActive()) {
+                    AutoBuilderMod.msg("§a§lTunnel sealed. §7" + sealBlocks.size() + " blocks put back. Base: "
+                            + origin.toShortString() + (cfg.homeName.isEmpty() ? "" : " (/home " + cfg.homeName + ")"));
+                    phase = Phase.IDLE;
+                } else wait = 20;
+            }
             default -> {}
         }
     }
@@ -192,12 +222,65 @@ public class BuildController {
         return out;
     }
 
+    // ---------- tunnel sealing ----------
+
+    private void beginSeal() {
+        if (!cfg.homeName.isEmpty()) mc.player.networkHandler.sendChatCommand("sethome " + cfg.homeName);
+        sealBlocks = new LinkedHashMap<>();
+        tunnel.broken.forEach((pos, st) -> {
+            BlockState r = TunnelTracker.refill(st);
+            if (r != null && r.getBlock().asItem() != net.minecraft.item.Items.AIR) sealBlocks.put(pos, r);
+        });
+        if (sealBlocks.isEmpty()) return;
+        AutoBuilderMod.msg("§7Sealing the tunnel: " + sealBlocks.size() + " blocks to put back.");
+        buyer.start(sealShort());
+        phase = Phase.SEAL_BUY;
+    }
+
+    /** Seal blocks still needed minus inventory. */
+    private Map<Item, Integer> sealShort() {
+        Map<Item, Integer> need = new LinkedHashMap<>();
+        sealBlocks.forEach((pos, st) -> {
+            if (mc.world.getBlockState(pos).getBlock() != st.getBlock()) need.merge(st.getBlock().asItem(), 1, Integer::sum);
+        });
+        need.replaceAll((it, n) -> n - mc.player.getInventory().count(it));
+        need.values().removeIf(n -> n <= 0);
+        return need;
+    }
+
+    private void startSealBuild() {
+        // Anything we couldn't buy: use a look-alike that's in the inventory.
+        Map<Item, Integer> left = new HashMap<>();
+        for (BlockState st : sealBlocks.values()) left.putIfAbsent(st.getBlock().asItem(), 0);
+        left.replaceAll((it, z) -> mc.player.getInventory().count(it));
+        for (var e : sealBlocks.entrySet()) {
+            Item it = e.getValue().getBlock().asItem();
+            if (left.merge(it, -1, Integer::sum) >= 0) continue;
+            for (Item alt : TunnelTracker.fallbacks(it)) {
+                int have = left.computeIfAbsent(alt, a -> mc.player.getInventory().count(a));
+                if (have > 0) {
+                    left.put(alt, have - 1);
+                    e.setValue(net.minecraft.block.Block.getBlockFromItem(alt).getDefaultState());
+                    break;
+                }
+            }
+        }
+        List<Item> fill = new ArrayList<>();
+        for (BlockState st : sealBlocks.values()) if (!fill.contains(st.getBlock().asItem())) fill.add(st.getBlock().asItem());
+        set(BaritoneAPI.getSettings(), "acceptablethrowawayitems", fill); // pillar up with the same blocks
+        var seal = new TunnelTracker.SealSchematic(sealBlocks);
+        builder().build("seal", seal, seal.min);
+        phase = Phase.SEAL; wait = 20;
+    }
+
     // ---------- redstone / note block fixups ----------
 
     private void tickFixup() {
         if (fixIndex >= data.fixups.size()) {
             AutoBuilderMod.msg("§a§lBuild finished! §7Spent $" + AuctionBuyer.fmt(buyer.spent));
-            phase = Phase.IDLE; return;
+            phase = Phase.IDLE;
+            if (hidden && cfg.sealTunnel && !tunnel.broken.isEmpty()) beginSeal();
+            return;
         }
         BlockPos rel = data.fixups.get(fixIndex);
         BlockPos pos = origin.add(rel);
@@ -284,6 +367,7 @@ public class BuildController {
         set(s, "allowplace", true);
         set(s, "allowinventory", true);      // pull blocks from main inventory into hotbar
         set(s, "buildignoreexisting", false); // clear blocks that don't match (digs out the area)
+        set(s, "itemsaver", true);            // never break a tool; the guard repairs it
         // Properties set by clicking or by neighbours; my fixup pass handles the clicked ones.
         set(s, "buildignoreproperties", new ArrayList<>(List.of(
                 "delay", "mode", "note", "powered", "power", "lit", "triggered", "locked",

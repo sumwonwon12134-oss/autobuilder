@@ -37,6 +37,8 @@ Put schematics (.litematic / .schem / .schematic) in `.minecraft/schematics/` (i
 | `/autobuild hide` | /rtp, dig down to Y -50, check for solid rock, then build (or `hide <y>`) |
 | `/autobuild guard on/off` | Auto totem (buys one if out), pearl away + eat when low, leave if a player comes near during a job |
 | `/autobuild friend <name>` | Add/remove a player who won't make you leave |
+| (auto) | Hidden builds: /sethome base, then puts back every block dug for the tunnel |
+| (auto) | Buys golden carrots when under 16; repairs tools under 20% (XP bottles if Mending, else buys a new one) |
 | `/autobuild stop` | Stop everything |
 
 Settings file: `config/autobuilder.json` (pages to scan, click delay, slot numbers).

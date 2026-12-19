@@ -48,6 +48,21 @@ public class Config {
     /** Player names that won't make you leave. */
     public java.util.List<String> friends = new java.util.ArrayList<>();
 
+    // ---- tunnel / supplies ----
+    /** After a hidden build, put back every block that was dug out to get there. */
+    public boolean sealTunnel = true;
+    /** /sethome name used inside the hidden base before sealing ("" = don't). */
+    public String homeName = "base";
+    /** Buy golden carrots when you have fewer than foodMin. */
+    public boolean autoBuyFood = true;
+    public int foodMin = 16;
+    public int foodBuy = 64;
+    /** Fix pickaxes/shovels/axes when durability drops below this %. */
+    public boolean autoRepair = true;
+    public int repairBelowPercent = 20;
+    /** If your rank has a repair command (e.g. "repair"), it's used first. */
+    public String repairCommand = "";
+
     /** Bottom-right slot of /ah that goes to the next page. */
     public int nextPageSlot = 53;
     /** Number of listing slots on an /ah page (top 5 rows). */

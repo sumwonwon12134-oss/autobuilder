@@ -24,7 +24,7 @@ import java.util.Map;
 
 /** Totem in offhand, pearl away + eat when hurt, leave if a player shows up during a job. */
 public class Guard {
-    private enum Task { NONE, EAT, BUY_TOTEM }
+    private enum Task { NONE, EAT, BUY_TOTEM, BUY, REPAIR }
 
     private final MinecraftClient mc = MinecraftClient.getInstance();
     private final Config cfg;
@@ -33,6 +33,9 @@ public class Guard {
     private int eatTicks, prevSlot = -1, pearlCooldown, totemRetry, wait;
     private Item eating;
     private boolean registered;
+    private final Map<Item, Integer> retry = new java.util.HashMap<>();
+    private Item buying;
+    private int repairSlot = -1, repairTicks, repairCmdCooldown;
 
     /** Tells Baritone to hold still while we eat/throw/buy. */
     private final IBaritoneProcess pause = new IBaritoneProcess() {
@@ -89,8 +92,20 @@ public class Guard {
                 }
                 return;
             }
+            case BUY -> {
+                totemBuyer.tick();
+                if (totemBuyer.isDone()) {
+                    if (!totemBuyer.failedItems().isEmpty()) retry.put(buying, 20 * 180);
+                    task = Task.NONE;
+                }
+                return;
+            }
+            case REPAIR -> { tickRepair(); return; }
             default -> {}
         }
+        retry.replaceAll((k, v) -> v - 1);
+        retry.values().removeIf(v -> v <= 0);
+        if (repairCmdCooldown > 0) repairCmdCooldown--;
         if (wait > 0) { wait--; return; }
 
         // 3. Totem in offhand.
@@ -106,13 +121,98 @@ public class Guard {
         }
 
         // 4. Hungry -> golden carrots.
-        if (mc.player.getHungerManager().getFoodLevel() <= cfg.eatHunger && noScreen()) startEating(false);
+        if (mc.player.getHungerManager().getFoodLevel() <= cfg.eatHunger && noScreen() && startEating(false)) return;
+
+        boolean safe = !job.isBuyingOrFinding() && mc.player.getHealth() > cfg.dangerHealth + 4 && nearestThreat() == null;
+        if (!safe || !noScreen()) return;
+
+        // 5. Low on food -> buy golden carrots.
+        if (cfg.autoBuyFood && count(Items.GOLDEN_CARROT) < cfg.foodMin && startBuy(Items.GOLDEN_CARROT, cfg.foodBuy)) return;
+
+        // 6. Worn tools -> repair.
+        if (cfg.autoRepair) checkTools();
     }
 
     public void stopTasks() {
         if (task == Task.EAT) finishEat();
-        if (task == Task.BUY_TOTEM) totemBuyer.stop();
+        if (task == Task.BUY_TOTEM || task == Task.BUY) totemBuyer.stop();
+        if (task == Task.REPAIR) { repairTicks = 1_000_000; tickRepair(); }
         task = Task.NONE;
+    }
+
+    // ---------- buying / repairing ----------
+
+    private boolean startBuy(Item item, int amount) {
+        if (retry.containsKey(item) || mc.player.getInventory().getEmptySlot() == -1) return false;
+        AutoBuilderMod.msg("§7Buying " + amount + "x " + item.getName().getString() + "...");
+        buying = item;
+        totemBuyer.start(Map.of(item, amount));
+        task = Task.BUY;
+        return true;
+    }
+
+    private static boolean isTool(ItemStack st) {
+        return st.isDamageable() && (st.isIn(net.minecraft.registry.tag.ItemTags.PICKAXES)
+                || st.isIn(net.minecraft.registry.tag.ItemTags.SHOVELS) || st.isIn(net.minecraft.registry.tag.ItemTags.AXES));
+    }
+
+    private static boolean hasMending(ItemStack st) {
+        for (var e : st.getEnchantments().getEnchantments())
+            if (e.matchesKey(net.minecraft.enchantment.Enchantments.MENDING)) return true;
+        return false;
+    }
+
+    private void checkTools() {
+        for (int i = 0; i < 36; i++) {
+            ItemStack st = mc.player.getInventory().getStack(i);
+            if (!isTool(st)) continue;
+            int left = st.getMaxDamage() - st.getDamage();
+            if (left * 100 > st.getMaxDamage() * cfg.repairBelowPercent) continue;
+
+            if (!cfg.repairCommand.isEmpty() && repairCmdCooldown == 0) {
+                if (i < 9) mc.player.getInventory().selectedSlot = i;
+                else { var h = mc.player.playerScreenHandler; mc.interactionManager.clickSlot(h.syncId, i, mc.player.getInventory().selectedSlot, SlotActionType.SWAP, mc.player); }
+                mc.player.networkHandler.sendChatCommand(cfg.repairCommand);
+                AutoBuilderMod.msg("§7/" + cfg.repairCommand + " on " + st.getName().getString());
+                repairCmdCooldown = 20 * 300; wait = 20;
+                return;
+            }
+            if (hasMending(st)) {
+                if (count(Items.EXPERIENCE_BOTTLE) < 4) { startBuy(Items.EXPERIENCE_BOTTLE, 64); return; }
+                // Tool goes to the offhand (totem takes its slot), throw bottles at our feet, swap back.
+                repairSlot = i;
+                var h = mc.player.playerScreenHandler;
+                mc.interactionManager.clickSlot(h.syncId, screenSlot(i), 40, SlotActionType.SWAP, mc.player);
+                prevSlot = mc.player.getInventory().selectedSlot;
+                repairTicks = 0;
+                task = Task.REPAIR;
+                AutoBuilderMod.msg("§7Repairing " + st.getName().getString() + " with XP bottles...");
+                return;
+            }
+            // No mending: get a fresh one (the worn one is kept as a spare).
+            if (mc.player.getInventory().count(st.getItem()) < 2 && startBuy(st.getItem(), 1)) return;
+        }
+    }
+
+    private void tickRepair() {
+        ItemStack tool = mc.player.getOffHandStack();
+        boolean done = !isTool(tool) || tool.getDamage() == 0 || ++repairTicks > 20 * 30
+                || mc.player.getHealth() <= cfg.dangerHealth || nearestThreat() != null;
+        if (!done && repairTicks % 4 == 0) {
+            if (!selectHotbar(Items.EXPERIENCE_BOTTLE)) done = true;
+            else {
+                mc.player.setPitch(90);
+                mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
+            }
+        }
+        if (done) {
+            var h = mc.player.playerScreenHandler;
+            mc.interactionManager.clickSlot(h.syncId, screenSlot(repairSlot), 40, SlotActionType.SWAP, mc.player);
+            if (prevSlot >= 0) mc.player.getInventory().selectedSlot = prevSlot;
+            prevSlot = -1;
+            task = Task.NONE;
+            wait = 10;
+        }
     }
 
     // ---------- eating ----------
@@ -125,7 +225,8 @@ public class Guard {
         if (food == null && find(Items.GOLDEN_CARROT) >= 0) food = Items.GOLDEN_CARROT;
         if (food == null) return false;
         if (mc.currentScreen != null) mc.player.closeHandledScreen();
-        if (task == Task.BUY_TOTEM) totemBuyer.stop();
+        if (task == Task.BUY_TOTEM || task == Task.BUY) totemBuyer.stop();
+        if (task == Task.REPAIR) { repairTicks = 1_000_000; tickRepair(); }
         prevSlot = mc.player.getInventory().selectedSlot;
         if (!selectHotbar(food)) return false;
         eating = food;
