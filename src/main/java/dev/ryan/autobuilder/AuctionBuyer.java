@@ -35,6 +35,8 @@ public class AuctionBuyer {
     private int wait, timeout, page, bestPage, bestSlot, failsThisItem, countBefore;
     private double bestUnit, bestTotal;
     public double spent;
+    /** Every item type this buyer has bought (cleared per job). */
+    public final Set<Item> boughtTypes = new HashSet<>();
     public boolean outOfSpace;
 
     public AuctionBuyer(Config cfg) { this.cfg = cfg; }
@@ -124,6 +126,7 @@ public class AuctionBuyer {
                 int got = mc.player.getInventory().count(item) - countBefore;
                 if (got > 0) {
                     spent += bestTotal;
+                    boughtTypes.add(item);
                     AutoBuilderMod.msg("§aBought " + got + "x " + item.getName().getString() + " for $" + fmt(bestTotal) + " (total $" + fmt(spent) + ")");
                     int left = want.merge(item, -got, Integer::sum);
                     failsThisItem = 0;

@@ -8,6 +8,7 @@ import baritone.api.process.IBuilderProcess;
 import net.minecraft.block.*;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.item.Item;
+import net.minecraft.item.Items;
 import net.minecraft.state.property.Properties;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
@@ -19,7 +20,7 @@ import java.util.*;
 
 /** Runs the whole job: buy -> build (Baritone clears + places) -> buy more if it runs out -> redstone fixups. */
 public class BuildController {
-    public enum Phase { IDLE, BUY, BUILD, FIXUP, ENTITIES, SEAL_BUY, SEAL }
+    public enum Phase { IDLE, PREP_BUY, BUY, BUILD, FIXUP, ENTITIES, SEAL_BUY, SEAL, SELL }
 
     private final MinecraftClient mc = MinecraftClient.getInstance();
     private final Config cfg;
@@ -67,6 +68,8 @@ public class BuildController {
             case ENTITIES -> "Placing entities " + entIndex + "/" + data.entities.size();
             case SEAL_BUY -> "Buying blocks to seal tunnel: " + buyer.status();
             case SEAL -> "Sealing tunnel (" + sealBlocks.size() + " blocks)";
+            case PREP_BUY -> "Buying temporary blocks: " + buyer.status();
+            case SELL -> "Selling leftovers (/sell round " + sellRound + ")";
             default -> data == null ? "No schematic loaded" : "Idle";
         };
     }
@@ -75,7 +78,7 @@ public class BuildController {
     public boolean isFinding() { return finder.isActive(); }
 
     public boolean isRunning() { return phase != Phase.IDLE || finder.isDigging(); }
-    public boolean isBuyingOrFinding() { return phase == Phase.BUY || finder.isActive(); }
+    public boolean isBuyingOrFinding() { return phase == Phase.BUY || phase == Phase.PREP_BUY || phase == Phase.SEAL_BUY || phase == Phase.SELL || finder.isActive(); }
 
     /** /rtp, dig down, find solid rock, then build there. */
     public void hide(Integer y) {
@@ -85,8 +88,27 @@ public class BuildController {
         phase = Phase.IDLE;
         tunnel.reset();
         hidden = true;
+        buyer.spent = 0; buyer.boughtTypes.clear();
+        int shortTemp = cfg.tempBlocks - throwawayCount();
+        if (shortTemp > 0) {
+            AutoBuilderMod.msg("§7Buying " + shortTemp + " temporary blocks first...");
+            buyer.start(Map.of(Items.COBBLESTONE, shortTemp));
+            phase = Phase.PREP_BUY;
+        } else startFinder();
+    }
+
+    private void startFinder() {
+        phase = Phase.IDLE;
         var s = data.schematic;
         finder.start(s.widthX(), s.heightY(), s.lengthZ(), corner -> { hiddenStart = true; start(corner); });
+    }
+
+    private static final List<Item> THROWAWAY = List.of(Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.DIRT, Items.NETHERRACK, Items.STONE);
+
+    private int throwawayCount() {
+        int n = 0;
+        for (Item it : THROWAWAY) n += mc.player.getInventory().count(it);
+        return n;
     }
 
     private IBaritone baritone() { return BaritoneAPI.getProvider().getPrimaryBaritone(); }
@@ -97,13 +119,16 @@ public class BuildController {
     public void start(BlockPos at) {
         if (data == null) { AutoBuilderMod.msg("§cLoad a schematic first: /autobuild load <file>"); return; }
         origin = at;
-        if (!finder.isActive() && !hiddenStart) { tunnel.reset(); hidden = false; }
+        if (!finder.isActive() && !hiddenStart) {
+            tunnel.reset(); hidden = false;
+            buyer.spent = 0; buyer.boughtTypes.clear();
+        }
         hiddenStart = false;
         var sz = data.schematic;
         tunnel.setBuildBox(new net.minecraft.util.math.BlockBox(at.getX(), at.getY(), at.getZ(),
                 at.getX() + sz.widthX() - 1, at.getY() + sz.heightY() - 1, at.getZ() + sz.lengthZ() - 1));
         applyBaritoneSettings();
-        buyer.spent = 0; buyRounds = 0; buildStarted = false;
+        buyRounds = 0; buildStarted = false;
         AutoBuilderMod.msg("§aStarting " + data.name + " at " + origin.toShortString());
         startBuying();
     }
@@ -200,11 +225,71 @@ public class BuildController {
                 } else if (!b.isActive()) {
                     AutoBuilderMod.msg("§a§lTunnel sealed. §7" + sealBlocks.size() + " blocks put back. Base: "
                             + origin.toShortString() + (cfg.homeName.isEmpty() ? "" : " (/home " + cfg.homeName + ")"));
-                    phase = Phase.IDLE;
+                    set(BaritoneAPI.getSettings(), "acceptablethrowawayitems", new ArrayList<>(THROWAWAY));
+                    afterJob();
                 } else wait = 20;
             }
+            case PREP_BUY -> {
+                buyer.tick();
+                if (buyer.isDone()) startFinder();
+            }
+            case SELL -> tickSell();
             default -> {}
         }
+    }
+
+    // ---------- selling leftovers ----------
+    private static final Set<Item> JUNK = Set.of(Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.DIRT, Items.GRAVEL,
+            Items.TUFF, Items.ANDESITE, Items.DIORITE, Items.GRANITE, Items.DEEPSLATE, Items.STONE, Items.NETHERRACK,
+            Items.SAND, Items.CALCITE, Items.SMOOTH_BASALT);
+    private int sellRound, sellTimer;
+
+    private void afterJob() {
+        phase = Phase.IDLE;
+        if (!cfg.sellLeftovers || sellableSlots().isEmpty()) return;
+        AutoBuilderMod.msg("§7Selling leftover blocks with /sell...");
+        phase = Phase.SELL; sellRound = 0; sellTimer = 0;
+    }
+
+    private boolean sellable(net.minecraft.item.ItemStack st) {
+        if (st.isEmpty() || !(st.getItem() instanceof net.minecraft.item.BlockItem bi)) return false;
+        if (bi.getBlock() instanceof net.minecraft.block.ShulkerBoxBlock || st.isOf(Items.ENDER_CHEST)) return false;
+        return JUNK.contains(st.getItem()) || buyer.boughtTypes.contains(st.getItem());
+    }
+
+    /** Inventory indexes (0-35) holding things to sell. */
+    private List<Integer> sellableSlots() {
+        List<Integer> out = new ArrayList<>();
+        for (int i = 0; i < 36; i++) if (sellable(mc.player.getInventory().getStack(i))) out.add(i);
+        return out;
+    }
+
+    private void tickSell() {
+        var screen = mc.currentScreen;
+        if (!(screen instanceof net.minecraft.client.gui.screen.ingame.GenericContainerScreen gs)) {
+            if (sellableSlots().isEmpty() || sellRound >= 5) {
+                AutoBuilderMod.msg("§a§lAll done. §7Spent $" + AuctionBuyer.fmt(buyer.spent) + ", leftovers sold.");
+                phase = Phase.IDLE; return;
+            }
+            if (sellTimer-- > 0) return;
+            mc.player.networkHandler.sendChatCommand("sell");
+            sellRound++; sellTimer = 60; wait = cfg.actionDelayTicks;
+            return;
+        }
+        var h = gs.getScreenHandler();
+        int chest = h.getRows() * 9;
+        boolean moved = false;
+        for (int s = chest; s < chest + 36 && s < h.slots.size(); s++) {
+            if (!sellable(h.getSlot(s).getStack())) continue;
+            boolean room = false;
+            for (int c = 0; c < chest; c++) if (h.getSlot(c).getStack().isEmpty()) { room = true; break; }
+            if (!room) break;
+            mc.interactionManager.clickSlot(h.syncId, s, 0, net.minecraft.screen.slot.SlotActionType.QUICK_MOVE, mc.player);
+            moved = true;
+        }
+        if (moved) { wait = cfg.actionDelayTicks; return; }
+        mc.player.closeHandledScreen();   // closing the /sell chest sells what's in it
+        sellTimer = 20; wait = 20;
     }
 
     private void startBuying() {
@@ -221,6 +306,8 @@ public class BuildController {
             int short_ = n - mc.player.getInventory().count(it);
             if (short_ > 0) out.put(it, short_);
         });
+        int shortTemp = cfg.tempBlocks - throwawayCount();
+        if (shortTemp > 0) out.merge(Items.COBBLESTONE, shortTemp, Integer::sum);
         return out;
     }
 
@@ -356,6 +443,7 @@ public class BuildController {
         AutoBuilderMod.msg("§a§lBuild finished! §7Spent $" + AuctionBuyer.fmt(buyer.spent));
         phase = Phase.IDLE;
         if (hidden && cfg.sealTunnel && !tunnel.broken.isEmpty()) beginSeal();
+        if (phase == Phase.IDLE) afterJob();
     }
 
     // ---------- entities (minecarts, armor stands, item frames) ----------
@@ -428,7 +516,8 @@ public class BuildController {
         set(s, "allowplace", true);
         set(s, "allowinventory", true);      // pull blocks from main inventory into hotbar
         set(s, "buildignoreexisting", false); // clear blocks that don't match (digs out the area)
-        set(s, "itemsaver", true);            // never break a tool; the guard repairs it
+        set(s, "itemsaver", true);
+        set(s, "acceptablethrowawayitems", new ArrayList<>(THROWAWAY)); // temporary blocks            // never break a tool; the guard repairs it
         // Properties set by clicking or by neighbours; my fixup pass handles the clicked ones.
         set(s, "buildignoreproperties", new ArrayList<>(List.of(
                 "delay", "mode", "note", "powered", "power", "lit", "triggered", "locked",

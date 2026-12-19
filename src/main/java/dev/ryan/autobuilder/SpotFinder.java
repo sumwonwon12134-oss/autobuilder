@@ -75,10 +75,10 @@ public class SpotFinder {
         switch (step) {
             case RTP -> {
                 if (++rtpTries > cfg.rtpAttempts) { fail("no good spot after " + cfg.rtpAttempts + " teleports"); return; }
-                AutoBuilderMod.msg("§7/" + cfg.rtpCommand + " (try " + rtpTries + ")");
+                AutoBuilderMod.msg("§7/" + rtpCommand() + " (try " + rtpTries + ")");
                 beforeTp = mc.player.getPos();
                 lastMenuSync = -1; menuClicks = 0;
-                mc.player.networkHandler.sendChatCommand(cfg.rtpCommand);
+                mc.player.networkHandler.sendChatCommand(rtpCommand());
                 step = Step.WAIT_TP; timeout = 20 * 40; wait = 10;
             }
             case WAIT_TP -> {
@@ -180,6 +180,18 @@ public class SpotFinder {
         // Our own dig tunnel adds a little air; anything more is a cave people walk through.
         if (total > 0 && air * 100 / total > cfg.hideMaxAirPercent) return "cave nearby";
         return null;
+    }
+
+    /** e.g. "rtp west" — DonutSMP takes the region as an argument. */
+    private String rtpCommand() {
+        String arg = switch (cfg.rtpRegion) {
+            case "NA West" -> "west";
+            case "NA East" -> "east";
+            case "EU" -> "eu west";
+            case "Asia" -> "asia";
+            default -> "";
+        };
+        return arg.isEmpty() ? cfg.rtpCommand : cfg.rtpCommand + " " + arg;
     }
 
     /** Does an item name (+ hover text) match the chosen region? */

@@ -22,6 +22,10 @@ public class Config {
     public String rtpMenuChoice = "overworld";
     /** Region to /rtp into: "NA West", "NA East", "EU", "Asia", or "Any". */
     public String rtpRegion = "NA West";
+    /** Buy this many cheap blocks (cobblestone) for Baritone to pillar/bridge/block lava with. */
+    public int tempBlocks = 64;
+    /** When the job is done, sell leftover bought blocks and dug-up junk with /sell. */
+    public boolean sellLeftovers = true;
     /** How many /rtp tries before giving up. */
     public int rtpAttempts = 6;
     /** Seconds to wait between /rtp tries (server cooldown). */
