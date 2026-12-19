@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "autobuilder",
+  "version": "${version}",
+  "name": "AutoBuilder",
+  "description": "Builds schematics with Baritone, buys missing blocks from /ah, writes signs, sets redstone.",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.ryan.autobuilder.AutoBuilderMod"] },
+  "mixins": ["autobuilder.mixins.json"],
+  "depends": { "fabricloader": ">=0.16.0", "fabric-api": "*", "minecraft": ">=1.21" },
+  "recommends": { "baritone": "*" }
+}

@@ -1,0 +1,170 @@
+package dev.ryan.autobuilder;
+
+import baritone.api.BaritoneAPI;
+import baritone.api.schematic.IStaticSchematic;
+import baritone.api.schematic.format.ISchematicFormat;
+import net.minecraft.block.*;
+import net.minecraft.block.enums.BedPart;
+import net.minecraft.block.enums.DoubleBlockHalf;
+import net.minecraft.block.enums.SlabType;
+import net.minecraft.item.Item;
+import net.minecraft.item.Items;
+import net.minecraft.nbt.*;
+import net.minecraft.state.property.Properties;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.World;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.util.*;
+
+/** A loaded schematic: blocks (via Baritone's parser) + sign text + redstone settings to fix up. */
+public class SchematicData {
+    public final String name;
+    public final IStaticSchematic schematic;
+    /** Relative pos -> 4 lines of front text. */
+    public final Map<BlockPos, String[]> signs = new HashMap<>();
+    /** Relative positions of repeaters, comparators, note blocks, levers. */
+    public final List<BlockPos> fixups = new ArrayList<>();
+
+    private SchematicData(String name, IStaticSchematic schematic) {
+        this.name = name;
+        this.schematic = schematic;
+    }
+
+    public static SchematicData load(File file) throws Exception {
+        ISchematicFormat fmt = BaritoneAPI.getProvider().getSchematicSystem().getByFile(file)
+                .orElseThrow(() -> new IllegalArgumentException("Unsupported schematic format: " + file.getName()));
+        IStaticSchematic s;
+        try (InputStream in = new FileInputStream(file)) { s = fmt.parse(in); }
+        SchematicData d = new SchematicData(file.getName(), s);
+
+        for (int x = 0; x < s.widthX(); x++)
+            for (int y = 0; y < s.heightY(); y++)
+                for (int z = 0; z < s.lengthZ(); z++) {
+                    BlockState st = s.getDirect(x, y, z);
+                    if (st == null) continue;
+                    Block b = st.getBlock();
+                    if (b instanceof RepeaterBlock || b instanceof ComparatorBlock
+                            || b instanceof NoteBlock || b instanceof LeverBlock)
+                        d.fixups.add(new BlockPos(x, y, z));
+                }
+
+        try { d.readSigns(file); } catch (Exception e) {
+            AutoBuilderMod.msg("§eCouldn't read sign text from schematic: " + e.getMessage());
+        }
+        return d;
+    }
+
+    // ---------- materials ----------
+
+    /** Item needed to place this state, or null if nothing to buy. */
+    public static Item itemFor(BlockState st) {
+        Block b = st.getBlock();
+        if (st.isAir() || b instanceof FluidBlock) return null;
+        if (st.contains(Properties.DOUBLE_BLOCK_HALF) && st.get(Properties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER) return null;
+        if (st.contains(Properties.BED_PART) && st.get(Properties.BED_PART) == BedPart.HEAD) return null;
+        if (b instanceof PistonHeadBlock) return null;
+        if (b == Blocks.REDSTONE_WIRE) return Items.REDSTONE;
+        if (b == Blocks.TRIPWIRE) return Items.STRING;
+        Item it = b.asItem();
+        return it == Items.AIR ? null : it;
+    }
+
+    static int countFor(BlockState st) {
+        return st.contains(Properties.SLAB_TYPE) && st.get(Properties.SLAB_TYPE) == SlabType.DOUBLE ? 2 : 1;
+    }
+
+    /** Blocks still missing in the world (not counting what's in inventory). */
+    public Map<Item, Integer> remaining(World world, BlockPos origin) {
+        Map<Item, Integer> need = new LinkedHashMap<>();
+        BlockPos.Mutable p = new BlockPos.Mutable();
+        for (int x = 0; x < schematic.widthX(); x++)
+            for (int y = 0; y < schematic.heightY(); y++)
+                for (int z = 0; z < schematic.lengthZ(); z++) {
+                    BlockState want = schematic.getDirect(x, y, z);
+                    if (want == null) continue;
+                    Item it = itemFor(want);
+                    if (it == null) continue;
+                    p.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
+                    if (world.getBlockState(p).getBlock() == want.getBlock()) continue;
+                    need.merge(it, countFor(want), Integer::sum);
+                }
+        return need;
+    }
+
+    // ---------- sign text ----------
+
+    private void readSigns(File file) throws Exception {
+        NbtCompound root;
+        try (InputStream in = new FileInputStream(file)) {
+            root = NbtIo.readCompressed(in, NbtSizeTracker.ofUnlimitedBytes());
+        }
+        String n = file.getName().toLowerCase(Locale.ROOT);
+        if (n.endsWith(".litematic")) readLitematicSigns(root);
+        else if (n.endsWith(".schem")) readSpongeSigns(root);
+        // .schematic (MCEdit) is pre-1.13 and has no modern sign text; skipped.
+    }
+
+    private void readLitematicSigns(NbtCompound root) {
+        NbtCompound regions = Nbt.comp(root, "Regions");
+        if (regions == null) return;
+        // Baritone places the overall min corner of all regions at the origin.
+        int gx = Integer.MAX_VALUE, gy = Integer.MAX_VALUE, gz = Integer.MAX_VALUE;
+        Map<String, int[]> mins = new HashMap<>();
+        for (String key : regions.getKeys()) {
+            NbtCompound r = Nbt.comp(regions, key);
+            NbtCompound pos = Nbt.comp(r, "Position"), size = Nbt.comp(r, "Size");
+            int[] m = {
+                    Nbt.i(pos, "x") + Math.min(0, Nbt.i(size, "x") + 1),
+                    Nbt.i(pos, "y") + Math.min(0, Nbt.i(size, "y") + 1),
+                    Nbt.i(pos, "z") + Math.min(0, Nbt.i(size, "z") + 1)};
+            mins.put(key, m);
+            gx = Math.min(gx, m[0]); gy = Math.min(gy, m[1]); gz = Math.min(gz, m[2]);
+        }
+        for (String key : regions.getKeys()) {
+            NbtCompound r = Nbt.comp(regions, key);
+            NbtList tes = Nbt.list(r, "TileEntities");
+            if (tes == null) continue;
+            int[] m = mins.get(key);
+            for (int i = 0; i < tes.size(); i++) {
+                if (!(tes.get(i) instanceof NbtCompound te)) continue;
+                BlockPos rel = new BlockPos(m[0] - gx + Nbt.i(te, "x"), m[1] - gy + Nbt.i(te, "y"), m[2] - gz + Nbt.i(te, "z"));
+                addSign(rel, te);
+            }
+        }
+    }
+
+    private void readSpongeSigns(NbtCompound root) {
+        NbtCompound s = Nbt.comp(root, "Schematic") != null ? Nbt.comp(root, "Schematic") : root; // v3 vs v2
+        NbtList tes = Nbt.list(Nbt.comp(s, "Blocks"), "BlockEntities");                       // v3
+        if (tes == null) tes = Nbt.list(s, "BlockEntities");                                    // v2
+        if (tes == null) return;
+        for (int i = 0; i < tes.size(); i++) {
+            if (!(tes.get(i) instanceof NbtCompound te)) continue;
+            int[] p = Nbt.ints(te, "Pos");
+            if (p == null || p.length < 3) continue;
+            NbtCompound data = Nbt.comp(te, "Data") != null ? Nbt.comp(te, "Data") : te;
+            addSign(new BlockPos(p[0], p[1], p[2]), data);
+        }
+    }
+
+    private void addSign(BlockPos rel, NbtCompound te) {
+        String[] lines = new String[]{"", "", "", ""};
+        boolean any = false;
+        NbtList msgs = Nbt.list(Nbt.comp(te, "front_text"), "messages");   // 1.20+
+        if (msgs != null) {
+            for (int i = 0; i < Math.min(4, msgs.size()); i++) {
+                lines[i] = Nbt.plainText(msgs.get(i));
+                any |= !lines[i].isEmpty();
+            }
+        } else {
+            for (int i = 0; i < 4; i++) {                                    // pre-1.20
+                NbtElement e = te.get("Text" + (i + 1));
+                if (e != null) { lines[i] = Nbt.plainText(e); any |= !lines[i].isEmpty(); }
+            }
+        }
+        if (any) signs.put(rel, lines);
+    }
+}

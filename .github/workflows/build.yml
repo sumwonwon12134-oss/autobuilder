@@ -1,0 +1,81 @@
+name: build
+on: [push, workflow_dispatch]
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.12' }
+
+      - name: Read versions
+        run: |
+          prop() { grep "^$1=" gradle.properties | cut -d= -f2- | tr -d '\r'; }
+          echo "MC=$(prop minecraft_version)"     >> $GITHUB_ENV
+          echo "BTAG=$(prop baritone_tag)"        >> $GITHUB_ENV
+          echo "MODVER=$(prop mod_version)"       >> $GITHUB_ENV
+
+      - name: Download Baritone API jar
+        run: |
+          if ls libs/baritone-api-fabric*.jar >/dev/null 2>&1; then echo "using jar in libs/"; exit 0; fi
+          if [ -n "$BTAG" ]; then
+            URL=$(gh api repos/cabaletta/baritone/releases/tags/$BTAG --jq '.assets[] | select(.name|startswith("baritone-api-fabric")) | .browser_download_url' | head -1)
+          else
+            # newest release whose notes mention this MC version, else newest release
+            URL=$(gh api "repos/cabaletta/baritone/releases?per_page=50" | jq -r --arg mc "$MC" \
+              '[.[] | select(((.name // "") + " " + (.body // "")) | test("\\b" + ($mc|gsub("\\.";"\\.")) + "\\b"))][0].assets[]? | select(.name|startswith("baritone-api-fabric")) | .browser_download_url' | head -1)
+            [ -z "$URL" ] && URL=$(gh api repos/cabaletta/baritone/releases/latest --jq '.assets[] | select(.name|startswith("baritone-api-fabric")) | .browser_download_url' | head -1)
+          fi
+          echo "Baritone: $URL"
+          curl -fL -o "libs/$(basename $URL)" "$URL"
+
+      - name: Look up Fabric versions for this MC version
+        run: |
+          YARN=$(curl -fs "https://meta.fabricmc.net/v2/versions/yarn/$MC" | jq -r '.[0].version')
+          LOADER=$(curl -fs "https://meta.fabricmc.net/v2/versions/loader" | jq -r '[.[] | select(.stable)][0].version')
+          FAPI=$(curl -fsG "https://api.modrinth.com/v2/project/fabric-api/version" \
+                  --data-urlencode "game_versions=[\"$MC\"]" --data-urlencode 'loaders=["fabric"]' | jq -r '.[0].version_number')
+          echo "yarn=$YARN loader=$LOADER fabric-api=$FAPI"
+          echo "YARN=$YARN" >> $GITHUB_ENV; echo "LOADER=$LOADER" >> $GITHUB_ENV; echo "FAPI=$FAPI" >> $GITHUB_ENV
+
+      - name: Build mod
+        run: gradle build --stacktrace -Pyarn_mappings=$YARN -Ploader_version=$LOADER -Pfabric_version=$FAPI
+
+      - name: Download Fabric API
+        run: |
+          URL=$(curl -fsG "https://api.modrinth.com/v2/project/fabric-api/version" \
+                 --data-urlencode "game_versions=[\"$MC\"]" --data-urlencode 'loaders=["fabric"]' \
+               | jq -r '.[0].files[] | select(.primary) | .url')
+          echo "Fabric API: $URL"
+          mkdir -p pack/overrides/mods pack/overrides/schematics
+          curl -fL -o "pack/overrides/mods/$(basename $URL)" "$URL"
+
+      - name: Make CurseForge modpack
+        run: |
+          cp build/libs/autobuilder-*.jar pack/overrides/mods/
+          rm -f pack/overrides/mods/*-sources.jar
+          cp libs/baritone-api-fabric*.jar pack/overrides/mods/
+          touch pack/overrides/schematics/.keep
+          cat > pack/manifest.json <<JSON
+          {
+            "minecraft": { "version": "$MC", "modLoaders": [ { "id": "fabric-$LOADER", "primary": true } ] },
+            "manifestType": "minecraftModpack",
+            "manifestVersion": 1,
+            "name": "AutoBuilder $MC",
+            "version": "$MODVER",
+            "author": "Ryan",
+            "files": [],
+            "overrides": "overrides"
+          }
+          JSON
+          ls -R pack
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AutoBuilder-CurseForge-modpack
+          path: pack/
