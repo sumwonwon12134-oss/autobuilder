@@ -114,7 +114,7 @@ public class Guard {
         if (cfg.autoTotem && !mc.player.getOffHandStack().isOf(Items.TOTEM_OF_UNDYING) && noScreen()) {
             int slot = find(Items.TOTEM_OF_UNDYING);
             if (slot >= 0) { swapToOffhand(slot); wait = 5; return; }
-            if (cfg.buyTotems && totemRetry == 0 && !job.isBuyingOrFinding()) {
+            if (cfg.buyTotems && job.hasJob() && totemRetry == 0 && !job.isBuyingOrFinding()) {
                 AutoBuilderMod.msg("§7No totem left, buying one...");
                 totemBuyer.start(Map.of(Items.TOTEM_OF_UNDYING, 1));
                 task = Task.BUY_TOTEM;
@@ -129,10 +129,10 @@ public class Guard {
         if (!safe || !noScreen()) return;
 
         // 5. Low on food -> buy golden carrots.
-        if (cfg.autoBuyFood && count(Items.GOLDEN_CARROT) < cfg.foodMin && startBuy(Items.GOLDEN_CARROT, cfg.foodBuy)) return;
+        if (cfg.autoBuyFood && job.hasJob() && count(Items.GOLDEN_CARROT) < cfg.foodMin && startBuy(Items.GOLDEN_CARROT, cfg.foodBuy)) return;
 
         // 6. Worn tools -> repair.
-        if (cfg.autoRepair) checkTools();
+        if (cfg.autoRepair && job.hasJob()) checkTools();
     }
 
     public void stopTasks() {

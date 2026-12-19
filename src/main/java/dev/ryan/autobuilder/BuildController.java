@@ -94,6 +94,9 @@ public class BuildController {
     public double spent() { return buyer.spent; }
     public boolean isFinding() { return finder.isActive(); }
 
+    /** Any auto-build job in progress (buying, finding a spot, building, sealing...). */
+    public boolean hasJob() { return phase != Phase.IDLE || finder.isActive(); }
+
     public boolean isRunning() { // Buying the kit / temp blocks happens before /rtp (often at spawn), so players there don't count.
         return (phase != Phase.IDLE && phase != Phase.KIT && phase != Phase.PREP_BUY) || finder.isDigging(); }
     public boolean isBuyingOrFinding() { return phase == Phase.BUY || phase == Phase.KIT || phase == Phase.PREP_BUY || phase == Phase.SEAL_BUY || phase == Phase.SELL || finder.isActive(); }
